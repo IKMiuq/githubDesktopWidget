@@ -1,0 +1,22 @@
+[package]
+name = "secure-credentials"
+version = "0.1.0"
+description = "OS-backed secure storage for GitHub App user credentials"
+publish = false
+edition = "2021"
+rust-version = "1.77.2"
+
+[dependencies]
+# keyring 3 has no default features and silently selects a mock store when the
+# platform-native feature is missing. The native stores are enabled explicitly
+# below, and KeyringBackend also selects the platform builder itself, so a
+# build without the native store fails at compile time instead of using mocks.
+keyring = { version = "=3.6.3", default-features = false, features = [
+    "apple-native",
+    "windows-native",
+    "sync-secret-service",
+    "crypto-rust",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
