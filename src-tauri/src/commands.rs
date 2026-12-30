@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::cache::{CacheError, CacheReadSnapshot};
 use crate::state::AppState;
 use crate::storage::{AppConfig, Storage, UiState};
 
@@ -31,6 +32,7 @@ impl AppStatus {
 pub enum ErrorCode {
     NotImplemented,
     Internal,
+    Cache,
     Storage,
 }
 
@@ -57,6 +59,15 @@ impl CommandError {
     }
 }
 
+impl From<CacheError> for CommandError {
+    fn from(error: CacheError) -> Self {
+        Self {
+            code: ErrorCode::Cache,
+            message: error.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionState {
@@ -72,6 +83,17 @@ pub fn get_app_status(state: State<'_, Arc<AppState>>) -> AppStatus {
 #[tauri::command]
 pub fn connect_github() -> Result<ConnectionState, CommandError> {
     Err(CommandError::not_implemented())
+}
+
+#[tauri::command]
+pub fn get_cache_snapshot(
+    state: State<'_, Arc<AppState>>,
+) -> Result<CacheReadSnapshot, CommandError> {
+    let cache = state.cache().map_err(|message| CommandError {
+        code: ErrorCode::Cache,
+        message,
+    })?;
+    cache.read_snapshot(None).map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -146,6 +168,19 @@ mod tests {
 
         assert!(status.shutting_down);
         assert!(!status.background_worker_running);
+    }
+
+    #[test]
+    fn cache_errors_serialize_for_the_frontend_contract() {
+        let payload = serde_json::to_value(CommandError::from(CacheError::InvalidData(
+            "fixture warning".to_string(),
+        )))
+        .unwrap();
+
+        assert_eq!(payload["code"], json!("cache"));
+        assert!(payload["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("fixture warning")));
     }
 
     #[test]

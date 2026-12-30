@@ -1,3 +1,4 @@
+pub mod cache;
 mod commands;
 mod state;
 pub mod storage;
@@ -5,6 +6,7 @@ pub mod storage;
 use std::sync::Arc;
 use std::time::Duration;
 
+use cache::Cache;
 use state::AppState;
 use storage::{Storage, StoragePaths};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -12,12 +14,14 @@ use tauri::{Manager, RunEvent, WindowEvent};
 pub fn run() {
     let app_state = Arc::new(AppState::new());
     app_state.start_background_worker();
+    let setup_state = Arc::clone(&app_state);
 
     let app = tauri::Builder::default()
         .manage(Arc::clone(&app_state))
         .invoke_handler(tauri::generate_handler![
             commands::get_app_status,
             commands::connect_github,
+            commands::get_cache_snapshot,
             commands::get_config,
             commands::save_config,
             commands::get_ui_state,
@@ -30,7 +34,25 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
+            match app.path().app_cache_dir() {
+                Ok(cache_dir) => {
+                    let cache_path = cache_dir.join("cache.sqlite3");
+                    match Cache::open(&cache_path) {
+                        Ok(cache) => setup_state.attach_cache(Arc::new(cache)),
+                        Err(error) => {
+                            eprintln!("local cache unavailable: {error}");
+                            setup_state.set_cache_error(error.to_string());
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("local cache directory unavailable: {error}");
+                    setup_state.set_cache_error(format!(
+                        "could not resolve the local cache directory: {error}"
+                    ));
+                }
+            }
             let paths =
                 StoragePaths::new(app.path().app_config_dir()?, app.path().app_cache_dir()?);
             app.manage(Arc::new(Storage::new(paths)));

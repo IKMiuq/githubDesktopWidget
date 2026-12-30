@@ -31,6 +31,8 @@ const en = {
   'errors.unknown': 'Unexpected error while talking to the backend.',
   'errors.statusLoad': 'Could not read backend status: {detail}',
   'footer.version': 'Skeleton · v{version}',
+  'footer.cache': 'Offline cache · @{account} · {repos} repos · {issues} issues',
+  'footer.cacheUnavailable': 'Offline cache unavailable',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -64,6 +66,8 @@ const ru: Record<TranslationKey, string> = {
   'errors.unknown': 'Неожиданная ошибка при обращении к backend.',
   'errors.statusLoad': 'Не удалось получить состояние backend: {detail}',
   'footer.version': 'Каркас · v{version}',
+  'footer.cache': 'Офлайн-кеш · @{account} · репозиториев: {repos} · задач: {issues}',
+  'footer.cacheUnavailable': 'Офлайн-кеш недоступен',
 };
 
 export const messages: Record<Locale, Record<TranslationKey, string>> = {

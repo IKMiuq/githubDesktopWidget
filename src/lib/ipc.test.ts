@@ -6,7 +6,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
 }));
 
-import { connectGitHub, getAppStatus, IpcError, toIpcError } from './ipc';
+import { connectGitHub, getAppStatus, getCacheSnapshot, IpcError, toIpcError } from './ipc';
 
 describe('IPC client', () => {
   beforeEach(() => {
@@ -55,5 +55,24 @@ describe('IPC client', () => {
       code: 'unknown',
       message: 'Unexpected IPC error',
     });
+  });
+
+  it('reads the local cache snapshot through the typed IPC command', async () => {
+    const snapshot = {
+      schemaVersion: 2,
+      account: null,
+      repositories: [],
+      projects: [],
+      projectItems: [],
+      issues: [],
+      pullRequests: [],
+      activitySnapshots: [],
+      activityEvents: [],
+      syncMetadata: [],
+    };
+    invokeMock.mockResolvedValue(snapshot);
+
+    await expect(getCacheSnapshot()).resolves.toEqual(snapshot);
+    expect(invokeMock).toHaveBeenCalledWith('get_cache_snapshot', undefined);
   });
 });

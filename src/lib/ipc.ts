@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { AppStatus, CommandErrorPayload, ConnectionState } from './types';
+import type {
+  AppStatus,
+  CacheReadSnapshot,
+  CommandErrorPayload,
+  ConnectionState,
+} from './types';
 
 export class IpcError extends Error {
   readonly code: string;
@@ -49,4 +54,8 @@ export function getAppStatus(): Promise<AppStatus> {
 
 export function connectGitHub(): Promise<ConnectionState> {
   return invokeCommand<ConnectionState>('connect_github');
+}
+
+export function getCacheSnapshot(): Promise<CacheReadSnapshot> {
+  return invokeCommand<CacheReadSnapshot>('get_cache_snapshot');
 }
