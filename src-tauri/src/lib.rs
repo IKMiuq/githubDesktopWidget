@@ -1,0 +1,74 @@
+mod commands;
+mod state;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use state::AppState;
+use tauri::{Manager, RunEvent, WindowEvent};
+
+pub fn run() {
+    let app_state = Arc::new(AppState::new());
+    app_state.start_background_worker();
+
+    let app = tauri::Builder::default()
+        .manage(Arc::clone(&app_state))
+        .invoke_handler(tauri::generate_handler![
+            commands::get_app_status,
+            commands::connect_github
+        ])
+        .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::CloseRequested { .. }) {
+                if let Some(state) = window.try_state::<Arc<AppState>>() {
+                    state.inner().shutdown();
+                }
+            }
+        })
+        .setup(|app| {
+            let smoke_delay =
+                smoke_exit_delay(std::env::var("GITHUB_WIDGET_SMOKE_EXIT_MS").ok().as_deref());
+
+            if let Some(delay) = smoke_delay {
+                let window_ready = app.get_webview_window("main").is_some();
+                println!("smoke: main window created: {window_ready}");
+                if !window_ready {
+                    return Err("main window was not created".into());
+                }
+
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(delay);
+                    handle.exit(0);
+                });
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to build Tauri application");
+
+    app.run(move |_app_handle, event| match event {
+        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+            app_state.shutdown();
+        }
+        _ => {}
+    });
+}
+
+fn smoke_exit_delay(raw: Option<&str>) -> Option<Duration> {
+    raw?.parse::<u64>().ok().map(Duration::from_millis)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_exit_delay_parses_only_valid_milliseconds() {
+        assert_eq!(
+            smoke_exit_delay(Some("1500")),
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(smoke_exit_delay(Some("not-a-number")), None);
+        assert_eq!(smoke_exit_delay(None), None);
+    }
+}
