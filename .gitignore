@@ -10,3 +10,5 @@ coverage/
 # Rust / Tauri build output
 src-tauri/target/
 src-tauri/gen/
+.cargo-home/
+.npm-cache/

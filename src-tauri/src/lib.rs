@@ -1,21 +1,25 @@
+pub mod cache;
 mod commands;
 mod state;
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use cache::Cache;
 use state::AppState;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 pub fn run() {
     let app_state = Arc::new(AppState::new());
     app_state.start_background_worker();
+    let setup_state = Arc::clone(&app_state);
 
     let app = tauri::Builder::default()
         .manage(Arc::clone(&app_state))
         .invoke_handler(tauri::generate_handler![
             commands::get_app_status,
-            commands::connect_github
+            commands::connect_github,
+            commands::get_cache_snapshot
         ])
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. }) {
@@ -24,7 +28,26 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
+            match app.path().app_cache_dir() {
+                Ok(cache_dir) => {
+                    let cache_path = cache_dir.join("cache.sqlite3");
+                    match Cache::open(&cache_path) {
+                        Ok(cache) => setup_state.attach_cache(Arc::new(cache)),
+                        Err(error) => {
+                            eprintln!("local cache unavailable: {error}");
+                            setup_state.set_cache_error(error.to_string());
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("local cache directory unavailable: {error}");
+                    setup_state.set_cache_error(format!(
+                        "could not resolve the local cache directory: {error}"
+                    ));
+                }
+            }
+
             let smoke_delay =
                 smoke_exit_delay(std::env::var("GITHUB_WIDGET_SMOKE_EXIT_MS").ok().as_deref());
 

@@ -15,10 +15,26 @@ const readyStatus = {
   heartbeat: 2,
 };
 
+const emptyCacheSnapshot = {
+  schemaVersion: 2,
+  account: null,
+  repositories: [],
+  projects: [],
+  projectItems: [],
+  issues: [],
+  pullRequests: [],
+  activitySnapshots: [],
+  activityEvents: [],
+  syncMetadata: [],
+};
+
 function mockBackend() {
   invokeMock.mockImplementation((command: string) => {
     if (command === 'get_app_status') {
       return Promise.resolve(readyStatus);
+    }
+    if (command === 'get_cache_snapshot') {
+      return Promise.resolve(emptyCacheSnapshot);
     }
     if (command === 'connect_github') {
       return Promise.reject({
@@ -113,6 +129,9 @@ describe('App shell', () => {
       if (command === 'get_app_status') {
         return Promise.reject({ code: 'internal', message: 'state lock poisoned' });
       }
+      if (command === 'get_cache_snapshot') {
+        return Promise.resolve(emptyCacheSnapshot);
+      }
       return Promise.reject(new Error(`unexpected command: ${command}`));
     });
 
@@ -127,5 +146,48 @@ describe('App shell', () => {
 
     await fireEvent.click(screen.getByRole('tab', { name: 'Profile' }));
     expect(screen.getByRole('heading', { name: 'No profile data' })).toBeVisible();
+  });
+
+  it('renders cached summary from local cache without network access', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'get_app_status') {
+        return Promise.resolve(readyStatus);
+      }
+      if (command === 'get_cache_snapshot') {
+        return Promise.resolve({
+          ...emptyCacheSnapshot,
+          account: {
+            id: 42,
+            username: 'octocat',
+            name: 'The Octocat',
+            avatarUrl: null,
+            htmlUrl: null,
+            email: null,
+            bio: null,
+            company: null,
+            location: null,
+            publicRepos: 1,
+            followers: 0,
+            following: 0,
+          },
+          repositories: [{ id: 1001 }],
+          issues: [{ id: 9001 }],
+        });
+      }
+      return Promise.reject(new Error(`unexpected command: ${command}`));
+    });
+
+    render(App);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cache-summary')).toHaveTextContent(
+        'Offline cache · @octocat · 1 repos · 1 issues',
+      );
+    });
+    expect(invokeMock).toHaveBeenCalledWith('get_cache_snapshot', undefined);
+    expect(invokeMock.mock.calls.map(([command]) => command)).toEqual([
+      'get_app_status',
+      'get_cache_snapshot',
+    ]);
   });
 });

@@ -3,6 +3,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::cache::Cache;
+
 pub const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
@@ -12,6 +14,8 @@ pub struct AppState {
     heartbeat: AtomicU64,
     heartbeat_interval: Duration,
     worker: Mutex<Option<JoinHandle<()>>>,
+    cache: Mutex<Option<Arc<Cache>>>,
+    cache_error: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -26,7 +30,44 @@ impl AppState {
             heartbeat: AtomicU64::new(0),
             heartbeat_interval,
             worker: Mutex::new(None),
+            cache: Mutex::new(None),
+            cache_error: Mutex::new(None),
         }
+    }
+
+    pub fn attach_cache(&self, cache: Arc<Cache>) {
+        *self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cache);
+        *self
+            .cache_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+
+    pub fn set_cache_error(&self, message: impl Into<String>) {
+        *self
+            .cache_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(message.into());
+    }
+
+    pub fn cache(&self) -> Result<Arc<Cache>, String> {
+        if let Some(cache) = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            return Ok(cache);
+        }
+        let message = self
+            .cache_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        Err(message.unwrap_or_else(|| "local cache is not initialized".to_string()))
     }
 
     pub fn start_background_worker(self: &Arc<Self>) {
