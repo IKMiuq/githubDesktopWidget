@@ -1,12 +1,14 @@
 pub mod cache;
 mod commands;
 mod state;
+pub mod storage;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use cache::Cache;
 use state::AppState;
+use storage::{Storage, StoragePaths};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 pub fn run() {
@@ -19,7 +21,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_app_status,
             commands::connect_github,
-            commands::get_cache_snapshot
+            commands::get_cache_snapshot,
+            commands::get_config,
+            commands::save_config,
+            commands::get_ui_state,
+            commands::save_ui_state
         ])
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. }) {
@@ -47,6 +53,9 @@ pub fn run() {
                     ));
                 }
             }
+            let paths =
+                StoragePaths::new(app.path().app_config_dir()?, app.path().app_cache_dir()?);
+            app.manage(Arc::new(Storage::new(paths)));
 
             let smoke_delay =
                 smoke_exit_delay(std::env::var("GITHUB_WIDGET_SMOKE_EXIT_MS").ok().as_deref());

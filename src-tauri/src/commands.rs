@@ -5,6 +5,7 @@ use tauri::State;
 
 use crate::cache::{CacheError, CacheReadSnapshot};
 use crate::state::AppState;
+use crate::storage::{AppConfig, Storage, UiState};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +33,7 @@ pub enum ErrorCode {
     NotImplemented,
     Internal,
     Cache,
+    Storage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +48,13 @@ impl CommandError {
         Self {
             code: ErrorCode::NotImplemented,
             message: "GitHub integration is not implemented in the skeleton build".to_string(),
+        }
+    }
+
+    pub fn storage(message: impl Into<String>) -> Self {
+        Self {
+            code: ErrorCode::Storage,
+            message: message.into(),
         }
     }
 }
@@ -85,6 +94,36 @@ pub fn get_cache_snapshot(
         message,
     })?;
     cache.read_snapshot(None).map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn get_config(storage: State<'_, Arc<Storage>>) -> AppConfig {
+    storage.load_config()
+}
+
+#[tauri::command]
+pub fn save_config(
+    config: AppConfig,
+    storage: State<'_, Arc<Storage>>,
+) -> Result<AppConfig, CommandError> {
+    storage
+        .save_config(&config)
+        .map_err(|error| CommandError::storage(error.to_string()))
+}
+
+#[tauri::command]
+pub fn get_ui_state(storage: State<'_, Arc<Storage>>) -> UiState {
+    storage.load_ui_state()
+}
+
+#[tauri::command]
+pub fn save_ui_state(
+    ui_state: UiState,
+    storage: State<'_, Arc<Storage>>,
+) -> Result<UiState, CommandError> {
+    storage
+        .save_ui_state(&ui_state)
+        .map_err(|error| CommandError::storage(error.to_string()))
 }
 
 #[cfg(test)]
@@ -142,5 +181,13 @@ mod tests {
         assert!(payload["message"]
             .as_str()
             .is_some_and(|message| message.contains("fixture warning")));
+    }
+
+    #[test]
+    fn storage_errors_serialize_with_storage_code() {
+        let payload = serde_json::to_value(CommandError::storage("disk full")).unwrap();
+
+        assert_eq!(payload["code"], json!("storage"));
+        assert_eq!(payload["message"], json!("disk full"));
     }
 }
