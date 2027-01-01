@@ -1,0 +1,26 @@
+[package]
+name = "github-auth"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88.0"
+description = "GitHub App Device Flow authentication for GitHub Desktop Widget (Vikunja #13)"
+publish = false
+
+[lib]
+name = "github_auth"
+path = "src/lib.rs"
+
+[dependencies]
+github-api-client = { path = "../github-api-client" }
+http = "1"
+secure-credentials = { path = "../secure-credentials" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = "0.7"
+url = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "sync", "time"] }
+wiremock = "0.6"
