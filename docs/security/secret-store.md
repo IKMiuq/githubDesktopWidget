@@ -25,8 +25,8 @@ shell/IPC и жизненный цикл Device Flow относятся к за�
 
 ## 2. Ключ и формат записи
 
-- **Сервис keyring:** `com.githubdesktopwidget.app` (идентификатор приложения из
-  `tauri.conf.json`). Константа `KEYRING_SERVICE_NAME`.
+- **Сервис keyring:** `com.githubdesktopwidget.app` (идентификатор продукта
+  GitHub Desktop Widget). Константа `KEYRING_SERVICE_NAME`.
 - **Account (keyring user):** строка с десятичным числовым GitHub user id,
   `account_id.to_string()` (например, `"123456"`). Ключ стабилен и не зависит от логина.
 - **Одна запись на аккаунт:** значение — единый JSON-объект версии 1:
