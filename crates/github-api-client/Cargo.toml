@@ -1,0 +1,29 @@
+[package]
+name = "github-api-client"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Typed, read-only GitHub REST/GraphQL client for GitHub Desktop Widget (Vikunja #14)"
+publish = false
+
+[lib]
+name = "github_api_client"
+path = "src/lib.rs"
+
+[dependencies]
+http = "1"
+httpdate = "1"
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+time = { version = "0.3", features = ["parsing"] }
+tokio = { version = "1", features = ["time", "sync", "macros", "rt"] }
+tokio-util = "0.7"
+url = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+wiremock = "0.6"
