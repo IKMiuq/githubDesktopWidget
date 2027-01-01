@@ -5,13 +5,14 @@
 | Задача | Vikunja #6A (Backend) |
 | Статус | Контракт для разработки и mock-тестов; live-проверки — `PENDING-LIVE` |
 | Область | Read-only REST/GraphQL, GitHub App permissions, границы Device Flow, DTO/ошибки, pagination/ETag/rate limits, ожидания mock transport |
-| Источники | [PRD](../PRD.md) v1.2 §6, §8, §14.5; [ADR-001](../architecture/ADR-001-MVP.md) §3, §7, §10; [FEASIBILITY](../architecture/FEASIBILITY-GITHUB-DEVICE-FLOW.md) §2–§9; реализация #14 `crates/github-api-client` |
+| Источники | [PRD](../PRD.md) v1.2 §6, §8, §14.5; [ADR-001](../architecture/ADR-001-MVP.md) §3, §7, §10; [FEASIBILITY](../architecture/FEASIBILITY-GITHUB-DEVICE-FLOW.md) §2–§9; реализация #14 `crates/github-api-client` / [ENDPOINTS.md](ENDPOINTS.md) (merged PR #11, `4f76aa9`); реализация #12 `crates/secure-credentials` / [secret-store.md](../security/secret-store.md) |
 | Границы | Документ architecture-neutral: не выбирает runtime/UI/framework и не заменяет PRD/ADR |
 | Секреты | Только синтетические плейсхолдеры; реальные токены, `client_secret` и private key не используются |
 
-Документ синхронизирован с реализацией #14 (`crates/github-api-client`, ветка
-`14-github-api-client`, commit `014b6dc`). Если реализация расходится с PRD/ADR, источник
-истины — PRD/ADR; изменение контракта оформляется отдельным согласованным PR.
+Документ синхронизирован с уже влитыми #14 (`crates/github-api-client`, merge PR #11,
+commit `4f76aa9`, включая QA-исправления) и #12 (`crates/secure-credentials`,
+[secret-store.md](../security/secret-store.md)). Если реализация расходится с PRD/ADR,
+источник истины — PRD/ADR; изменение контракта оформляется отдельным согласованным PR.
 
 ## 1. Инварианты
 
@@ -61,18 +62,21 @@
 GraphQL: `POST /graphql`, `Accept: application/json`, `Content-Type: application/json`,
 `Authorization: Bearer ...`, тело `{ "query": "<query>", "variables": { ... } }`.
 
+Точные endpoint IDs (A5/A6, R1–R5, E1–E6, I1–I8, P1–P5, J1–J4, X3) и соответствие методам
+#14 — в [ENDPOINTS.md](ENDPOINTS.md).
+
 | Группа | Endpoint(ы) | Методы #14 | Min permission | Особенности/fallback |
 |---|---|---|---|---|
-| Установки | `GET /user/installations`, `GET /user/installations/{installation_id}/repositories` | `list_*_installations`, `paginate_*_installations`, `list_installation_repositories`, `paginate_installation_repositories` | нет / `Metadata: read` | ETag/304, `Link`; пустой список установок → шаг установки; private/org скрыты до установки |
+| Установки | `GET /user/installations`, `GET /user/installations/{installation_id}/repositories` | `list_user_installations`, `paginate_user_installations`, `list_installation_repositories`, `paginate_installation_repositories` | нет / `Metadata: read` | ETag/304, `Link`; пустой список установок → шаг установки; private/org скрыты до установки |
 | Профиль | `GET /user`, `GET /users/{username}` | `get_authenticated_user`, `get_user` | нет | ETag/304; `total_private_repos` может отсутствовать — не выдумывать; fallback на публичный профиль |
-| Репозитории | `GET /user/repos`, `GET /users/{username}/repos`, `GET /orgs/{org}/repos`, `GET /repos/{owner}/{repo}` | `list_*`, `paginate_*`, `get_repository` | `Metadata: read` | ETag/304, `Link`; только доступные репозитории; 403/404 → partial/скрыть; private не утекают |
-| События | `GET /users/{username}/events`, `GET /users/{username}/received_events`, `GET /repos/{owner}/{repo}/events` | `list_user_events`, `list_received_events`, `list_repo_events`, `paginate_*` | нет / `Metadata: read` | ETag/304, `X-Poll-Interval`, `Link`; до 300 событий/30 дней; не real-time и не единственный источник уведомлений |
+| Репозитории | `GET /user/repos`, `GET /users/{username}/repos`, `GET /orgs/{org}/repos`, `GET /repos/{owner}/{repo}` | `list_user_repositories`, `paginate_user_repositories`, `list_user_repositories_for`, `paginate_user_repositories_for`, `list_org_repositories`, `paginate_org_repositories`, `get_repository` | `Metadata: read` | ETag/304, `Link`; только доступные репозитории; 403/404 → partial/скрыть; private не утекают |
+| События | `GET /users/{username}/events`, `GET /users/{username}/received_events`, `GET /repos/{owner}/{repo}/events` | `list_user_events`, `paginate_user_events`, `list_received_events`, `list_repo_events`, `paginate_repo_events` | нет / `Metadata: read` | ETag/304, `X-Poll-Interval`, `Link`; до 300 событий/30 дней; не real-time и не единственный источник уведомлений; для `received_events` отдельного `paginate_*` нет |
 | Issues | `GET /issues`, `GET /orgs/{org}/issues`, `GET /repos/{owner}/{repo}/issues`, `GET /repos/{owner}/{repo}/issues/{issue_number}` | `list_issues`, `list_org_issues`, `list_repo_issues`, `get_issue`, `paginate_*` | нет (private — установка + `Issues: read`) / `Issues: read` | ETag/304, `Link`; `GET /issues` возвращает и PR — фильтровать по `pull_request`; 404/410 → unavailable/removed без retry |
 | Timeline/comments | `GET .../issues/{issue_number}/timeline`, `GET .../issues/{issue_number}/issue-field-values`, `GET .../issues/comments`, `GET .../issues/{issue_number}/comments` | `list_issue_timeline`, `list_issue_field_values`, `list_repo_issue_comments`, `list_issue_comments`, `paginate_*` | `Issues: read` (timeline/comments — также `Pull requests: read`) | ETag/304, `Link`; события `assigned`/`mentioned`/`review_requested` и др.; `node_id` для дедупа; комментарии не отдельная категория уведомлений |
 | Pull Requests | `GET /repos/{owner}/{repo}/pulls`, `GET .../pulls/{pull_number}`, `.../reviews`, `.../requested_reviewers`, `.../comments` | `list_repo_pulls`, `get_pull`, `list_pull_reviews`, `get_requested_reviewers`, `list_pull_review_comments`, `paginate_*` | `Pull requests: read` | ETag/304, `Link`; lifecycle из `draft`/`state`/`merged`/`merged_at`/`closed_at`; `requested_teams` не разрешать в пользователя без `Members` |
 | Organization Projects v2 | `GET /orgs/{org}/projectsV2`, `GET .../projectsV2/{project_number}`, `.../fields`, `.../items` | `list_org_projects_v2`, `get_org_project_v2`, `list_org_project_v2_fields`, `list_org_project_v2_items`, `paginate_*` | `Projects` (organization): read | ETag/304, cursor `Link` (`before`/`after`); `archived_at` item, `content_type` включая `DraftIssue`; Draft Issues не в Issue-метриках |
 | Rate limit | `GET /rate_limit` | `get_rate_limit` | нет | Вспомогательный endpoint; авторитетны заголовки ответов, не полагаться только на `/rate_limit` |
-| Поиск | `GET /search/issues`, `GET /search/repositories` | `search_issues`, `search_repositories`, `paginate_*` | нет | `q` для issues обязан содержать `is:issue` или `is:pull-request` (иначе локальная ошибка до запроса/422 без retry); `incomplete_results` в DTO; максимум 1 000 результатов; не вызывать в фоне |
+| Поиск | `GET /search/issues`, `GET /search/repositories` | `search_issues`, `search_repositories`, `paginate_*` | нет | `q` для issues обязан содержать настоящий top-level qualifier-токен `is:issue` или `is:pull-request` (не подстроку/не внутри цитаты; иначе локальная ошибка `invalid_request` до запроса; 422 от GitHub без retry); `incomplete_results` в DTO; максимум 1 000 результатов; не вызывать в фоне |
 | Релизы | `GET /repos/{owner}/{repo}/releases/latest` | `get_latest_release` | public read | Только уведомление + URL; для private нужен `Contents: read` (не запрашивается); проверка — #25 |
 | Contribs GraphQL | `POST /graphql`: `viewer { login contributionsCollection(from, to) { ... } }` + `rateLimit { limit remaining used resetAt cost }` | `fetch_contributions`, `graphql_query` | нет отдельного; private/internal требуют `read:user` (недоступен Apps) | Нет ETag/304; `200` с `errors` → `GraphQlOutcome::Partial`; restricted/partial не синтезировать; TTL/не polling каждую минуту |
 
@@ -86,14 +90,15 @@ GraphQL: `POST /graphql`, `Accept: application/json`, `Content-Type: application
 - `GET /orgs/{org}/issue-fields`, `GET /user/issue-fields` (отдельный permission не нужен);
 - `GET /repos/{owner}/{repo}/issues/events*` (основной путь — timeline);
 - `DELETE /applications/{client_id}/token|grant` (требует `client_secret`);
-- Device Flow endpoints (`/login/device/code`, `/login/oauth/access_token`) — граница auth-модуля,
-  не API-клиента (#12/#13);
+- Device Flow endpoints (`/login/device/code`, `/login/oauth/access_token`) — граница auth-сервиса
+  (#13; хранение токенов — #12), не API-клиента;
 - любые write REST (`POST`/`PUT`/`PATCH`/`DELETE`) и GraphQL `mutation`/`subscription`.
 
 ## 4. Границы Device Flow
 
-Device Flow, refresh, rotation и хранение токенов принадлежат auth-слою (#12/#13), а не
-API-клиенту. API-клиент получает только уже выданный bearer token.
+Device Flow, refresh и rotation принадлежат auth-сервису (#13), а безопасное хранение
+токенов — #12 (`crates/secure-credentials`), не API-клиенту. API-клиент получает только
+уже выданный bearer token.
 
 | Шаг | Контракт | Правила/ошибки |
 |---|---|---|
@@ -102,12 +107,20 @@ API-клиенту. API-клиент получает только уже выд
 | Успех | Ответ: `access_token` (`ghu_...`), `token_type: bearer`, `scope: ""`, при expiring token: `expires_in: 28800`, `refresh_token` (`ghr_...`), `refresh_token_expires_in: 15897600` | Не логировать токены; сохранять только в системном хранилище секретов; корректно обрабатывать ответ без `expires_in`/`refresh_token` |
 | Refresh | `POST https://github.com/login/oauth/access_token` с `client_id`, `grant_type=refresh_token`, `refresh_token`; `client_secret` **не требуется** для Device Flow token | Single-flight; ротация инвалидирует старую пару; атомарная запись в keychain; `bad_refresh_token`/истечение/отзыв → re-auth с сохранением кеша и настроек |
 | Re-auth / отзыв | Новый Device Flow при `401`/истечении refresh/отзыве в GitHub UI | На `401` — максимум одна попытка refresh, затем `ReauthRequired`; серия `401` не создаёт 401-цикл; app-side revoke не вызывается |
-| Disconnect | Явное действие пользователя | Удалить токены локально, отменить in-flight запросы, остановить таймеры; account-scoped данные удаляются по правилам #12/#15 |
+| Disconnect | Явное действие пользователя | Удалить токены локально через `SecretStore` (#12), отменить in-flight запросы, остановить таймеры; account-scoped данные удаляются по правилам #11/#13/#15 (FR-STORE-5) |
 
 Токены и `client_id`/`client_secret`: client secret и private key физически отсутствуют в
 приложении/репозитории; токены — только в системном хранилище секретов, с `zeroize` и
 redacted `Debug`; в тестах — только синтетические значения. Все live-проверки Device
 Flow/refresh/rotation/revoke (L-01..L-03, L-10, L-11) — `PENDING-LIVE`.
+
+Хранение токенов (#12, `crates/secure-credentials`, [secret-store.md](../security/secret-store.md))
+реализовано как одна версионированная запись на аккаунт в native OS keychain (macOS Keychain
+Services, Windows Credential Manager, Linux Secret Service) с ключом по числовому GitHub user
+id, без plaintext fallback и без mock-store в release. `GitHubCredentials` не реализует
+`Serialize`/`Deserialize` (токены не попадают в конфиг/UI/кеш/IPC), `Debug` редактирует
+токены, `Drop` вызывает `zeroize`; ошибки хранилища используют стабильные коды
+`secret_store_*` и не содержат секретов.
 
 ## 5. DTO и ошибки
 
@@ -142,8 +155,9 @@ DTO десериализуются толерантно: отсутствующ�
   `rate_limit`, `api_version_selected`, `request_id`, `not_modified`.
 - `GraphQlOutcome<T>`: `Complete { data, rate_limit }` или `Partial { data: Option<T>,
   errors, rate_limit }`; `Partial` не считается полным успехом.
-- `Paginator<T>`: постраничная выдача `FetchOutcome<PagePayload>` по `Link rel="next"` с
-  проверкой origin/циклов, лимитами `max_pages`/`max_items` и флагом `truncated`.
+- `Paginator<T>` (`T: PagePayload`): постраничная выдача `FetchOutcome<T>` по
+  `Link rel="next"` с проверкой origin/циклов, лимитами `max_pages`/`max_items` и
+  признаком `is_truncated()`.
 
 ### 5.2. Ошибки
 
@@ -158,7 +172,7 @@ DTO десериализуются толерантно: отсутствующ�
 | `permission_denied` | `403` permission/`X-Accepted-GitHub-Permissions` | нет | Capability недоступна; partial/«Нет данных» |
 | `not_found` | `404` (нет доступа/не установлено/не найдено) | нет | Скрыть/negative cache; не путать с пустым списком |
 | `gone` | `410` (удалённый ресурс/версия API) | нет | Пометить stale/удалить validator |
-| `validation` | `400`/`422` (например, поиск без qualifier) | нет | Исправить запрос/пустое состояние; не retry |
+| `validation` | `400`/`422` (например, `422` от GitHub для issues-search; локальная проверка qualifier даёт `invalid_request`) | нет | Исправить запрос/пустое состояние; не retry |
 | `rate_limited` | `403`/`429` primary/secondary | да (по `retry_at`) | Пауза до `retry_at`/`Retry-After`/reset; не «долбить» |
 | `server` | `5xx` после ограниченных retry | да | Backoff+jitter; кеш сохранить |
 | `graph_ql` | GraphQL `200` с `errors` без usable data | нет | Partial/«Нет данных»; не считать полным успехом |
@@ -167,18 +181,20 @@ DTO десериализуются толерантно: отсутствующ�
 | `invalid_response` | Некорректный JSON/Link/ответ | нет | Ограничение/ошибка без retry |
 | `unexpected_status` | Прочий неожиданный HTTP-статус | нет | Ошибка без retry |
 
-Гарантии формы ошибок: `endpoint` — только метод и путь без query string; `message`
+Гарантии формы ошибок: `endpoint` — метод и полный URL настроенного API base без query string,
+fragment и userinfo (для ошибок цикла пагинации — `GET <path>`); `message`
 редактируется (`[REDACTED]` для известного токена, `Bearer ...`/`token ...` и префиксов
 `ghu_`/`ghr_`/`ghs_`/`gho_`/`ghp_`/`github_pat_`) и обрезается до 512 символов; токены,
 заголовки авторизации и сырые тела запросов не сохраняются. Для передачи на границу
 backend допустима нейтральная нормализованная форма (не привязана к runtime/IPC;
-значения `kind` — `snake_case` имени `ErrorKind`):
+значения `kind` — `snake_case` имени `ErrorKind`; `endpoint`, `status`,
+`accepted_permissions`, `resource`, `retry_at` присутствуют только когда применимы):
 
 ```json
 {
   "kind": "permission_denied",
   "message": "<redacted>",
-  "endpoint": "GET /repos/{owner}/{repo}/issues",
+  "endpoint": "GET https://api.github.com/repos/{owner}/{repo}/issues",
   "status": 403,
   "retryable": false,
   "retry_after_ms": null,
@@ -202,7 +218,9 @@ GraphQL-ошибки: `200` с `errors` и `rateLimit.remaining=0`/ошибко�
   Поддерживаются page-пагинация и cursor-пагинация (`before`/`after`) Projects v2.
 - Проверять, что next URL остаётся на origin настроенного API base; обнаружение цикла и
   лимиты `max_pages` (по умолчанию 100) / `max_items` (по умолчанию 10 000) останавливают
-  обход без бесконечного цикла; `truncated = true` сигнализирует об обрезке.
+  обход без бесконечного цикла; `is_truncated() == true` сигнализирует об обрезке. При
+  временной ошибке загрузки страницы `next_url`/`seen` не сдвигаются, повторный
+  `next_page()` повторяет запрос.
 - При `304` использовать `Link`/`X-Poll-Interval` из кеша, если ответ их не прислал;
   `Paginator` продолжает обход по сохранённым связям.
 - Поиск ограничен 1 000 результатов; `incomplete_results` сохраняется в DTO и трактуется
@@ -210,7 +228,7 @@ GraphQL-ошибки: `200` с `errors` и `rateLimit.remaining=0`/ошибко�
 
 ### 6.2. ETag и условные запросы
 
-- Ключ validator-кеша: `namespace + auth|anon + canonical_url`; query-параметры
+- Ключ validator-кеша: `"{namespace}|{auth|anon}|{canonical_url}"`; query-параметры
   сортируются, fragment отбрасывается. Namespace различает аккаунты; public и
   authenticated кеши не смешиваются.
 - При наличии `ETag`/`Last-Modified` отправляются `If-None-Match`/`If-Modified-Since`.
@@ -294,7 +312,7 @@ GraphQL-ошибки: `200` с `errors` и `rateLimit.remaining=0`/ошибко�
 | `C-REPO-02` | Repo events: 200, ETag/`If-None-Match` → 304, `X-Poll-Interval`, пустой массив, 403/404; 304 не заменяет данные |
 | `C-ISSUE-01` | `/issues`, `/orgs/{org}/issues`, `/repos/.../issues`, `GET .../issues/{n}`: фильтры `filter`/`state`/`since`, PR-маркер `pull_request`, `issue_field_values`, пагинация, 304/301/404/410/422 |
 | `C-ISSUE-02` | Timeline: `assigned`/`unassigned`/`closed`/`reopened`/`review_requested`/`review_request_removed`/`reviewed`/`mentioned`/`commented`, `node_id`, пагинация, 400/404/410 |
-| `C-ISSUE-03` | Issue comments: `since`/sort/pagination, body с `@viewer` и без, 404/422; ошибка не ломает остальные категории |
+| `C-ISSUE-03` | Issue comments: `since` (repo-wide также `sort`/`direction`), пагинация, body с `@viewer` и без, 404/422; ошибка не ломает остальные категории |
 | `C-ISSUE-04` | Priority из `issue_field_values` (`single_select`) и project `fields[]`; отсутствие/переименование/неоднозначность/Restricted → нейтрально; никаких запросов к `issue-fields` definitions |
 | `C-PR-01` | Pulls list/get: draft/open/merged/closed, `state`/`draft`/`merged`/`merged_at`/`closed_at`, пагинация, 304/404/406/422/500/503; PR не смешиваются с Issue-метриками |
 | `C-PR-02` | Reviews (`APPROVED`/`CHANGES_REQUESTED`/`COMMENTED`/`DISMISSED`/`PENDING`), requested reviewers (`users[]`/`teams[]`), review comments; team requests не разрешаются в пользователя; дедуп по id |
@@ -302,10 +320,10 @@ GraphQL-ошибки: `200` с `errors` и `rateLimit.remaining=0`/ошибко�
 | `C-PROJ-02` | Personal Projects endpoints отсутствуют в клиенте; журнал запросов не содержит `/users/.../projectsV2`; mock 401/403/404 трактуется как unavailable/«Нет данных» |
 | `C-ACT-01` | Events fixtures, ETag/304, `X-Poll-Interval`, Link, лимит 300/30d, 401/403/503; не real-time и не единственный источник уведомлений |
 | `C-ACT-02` | GraphQL contributions: complete, partial `errors`, unknown level → `Unknown`, restricted flags, 401/403/502/504, `rateLimit` body/headers; нет ETag/conditional-заголовков |
-| `C-SRCH-01` | Search issues/repos: `is:issue`/`is:pull-request`, `mentions:USER`, локальная ошибка без qualifier и 422 без retry, `incomplete_results`, 403/429, Link, search rate headers |
+| `C-SRCH-01` | Search issues/repos: настоящий top-level `is:issue`/`is:pull-request` (не подстрока/цитата), `mentions:USER`, локальная ошибка `invalid_request` без qualifier и 422 без retry, `incomplete_results`, 403/429, Link, search rate headers |
 | `C-NOTIF-01` | Журнал не содержит `/notifications*` и write-запросов; только 3 локальные категории, dedup по стабильным ID, baseline, лимит ≤1 системного уведомления на объект за 10 минут (fake clock 9:59/10:00/10:01) |
 | `C-RATE-01` | 403 primary (`remaining=0`/reset), 403/429 secondary (`Retry-After` seconds/HTTP-date), 5xx/502/504, 304 auth/anon, независимые `x-ratelimit-resource`, `/rate_limit` DTO, backoff+jitter, отсутствие бесконечных retry |
-| `C-GQL-01` | 200 data, 200 data+errors partial, 200 rate-limit, 401 auth vs permissions, 403 rate limit, 502/504 timeout, `rateLimit.cost/remaining/resetAt`, mutation/subscription guard, нет ETag |
+| `C-GQL-01` | 200 data, 200 data+errors partial, 200 rate-limit, 401 auth vs permissions, 403 rate limit, 502/504 (server) и timeout, `rateLimit.cost/remaining/resetAt`, mutation/subscription guard, нет ETag |
 | `C-REL-01` | `GET /repos/{owner}/{repo}/releases/latest`: 200/404/403/429, public read без auth; только уведомление + URL, без автоскачивания/установки/перезапуска; проверка вне 60-сек sync (#25) |
 
 ### 7.3. Live-граница
@@ -314,4 +332,7 @@ GraphQL-ошибки: `200` с `errors` и `rateLimit.remaining=0`/ошибко�
 GitHub. Live-проверки `L-01..L-16` (Device Flow, refresh/rotation/revoke, private/org
 coverage, Projects v2, три категории уведомлений, authenticated 304/rate limits/search/API
 version/keychain, releases) остаются `PENDING-LIVE` по PRD §14.5 / отчёту #6 и не входят в
-PR CI; до их выполнения соответствующие возможности не считаются подтверждёнными.
+PR CI; до их выполнения соответствующие возможности не считаются подтверждёнными. Исключение
+по уже влитому #12: macOS Keychain live-check выполнен и зафиксирован в
+[secret-store.md](../security/secret-store.md) §7; Windows/Linux keychain остаются
+`PENDING-LIVE`/QA-матрица (#25/#27).
