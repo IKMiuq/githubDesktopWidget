@@ -507,7 +507,7 @@ fn keyring_error_mapping_covers_unavailable_and_missing_cases() {
 #[test]
 fn account_key_and_service_name_are_stable() {
     assert_eq!(account_key(42), "42");
-    assert_eq!(KEYRING_SERVICE_NAME, "com.githubdesktopwidget.app");
+    assert_eq!(KEYRING_SERVICE_NAME, "io.github.ikmiuq.githubdesktopwidget");
 }
 
 #[test]

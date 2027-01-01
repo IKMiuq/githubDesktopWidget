@@ -6,8 +6,8 @@ use crate::backend::SecretBackend;
 use crate::error::SecretStoreError;
 use crate::store::GitHubSecretStore;
 
-/// Keyring service name (GitHub Desktop Widget product identifier).
-pub const KEYRING_SERVICE_NAME: &str = "com.githubdesktopwidget.app";
+/// Keyring service name (application identifier from `src-tauri/tauri.conf.json`).
+pub const KEYRING_SERVICE_NAME: &str = "io.github.ikmiuq.githubdesktopwidget";
 
 /// Native OS secret store backend powered by `keyring`.
 ///
