@@ -2,7 +2,7 @@
 
 | Поле | Значение |
 |---|---|
-| Статус | **Proposed** (требует независимого Code Review и QA-проверки; см. раздел 12) |
+| Статус | **Proposed** (требует независимого Code Review и QA-проверки и owner decision gate по shell/runtime и frontend; см. раздел 12) |
 | Задача | Vikunja #5 — «Зафиксировать архитектуру MVP и технические ADR» |
 | Дата | 2026-12-30 |
 | Область | Только архитектурные решения MVP; продуктовые требования не переписываются и не расширяются |
@@ -14,46 +14,61 @@
 Приложение — локальный кроссплатформенный desktop-виджет (Windows 11, macOS, Linux) без собственного
 облачного backend, с cache-first интерфейсом и фоновой синхронизацией read-only данных GitHub через
 GitHub App Device Flow. Продуктовые границы, лимиты и fallback («Нет данных») заданы PRD; этот ADR
-фиксирует стек, границы модулей, IPC, данные, хранение, планировщик, тестирование и ограничения.
+фиксирует границы модулей, IPC, данные, хранение, планировщик, тестирование и ограничения; выбор
+shell/runtime и frontend-технологии вынесен на отдельное решение владельца.
 
-**Выбранный стек:** **Tauri 2 + Rust (backend/core) + Svelte 5 + TypeScript/Vite (frontend)**.
+**Зафиксированная основа:** runtime-agnostic core (Rust) — домен, GitHub API, хранение, настройки,
+синхронизация, уведомления, логирование и безопасность. **Ожидает решения владельца:** shell/runtime
+(кандидат — Tauri 2) и frontend-технология (кандидат — Svelte 5 + TypeScript/Vite). Они **не выбраны
+и не являются обязательными** для продукта; до утверждения владельцем никакая реализация не может
+зависеть от Tauri, Svelte или иного неутверждённого runtime/frontend-стека.
 
-- **Rust/Tauri 2**: нативный доступ к ОС (keychain, файловая система, SQLite, окно, автозапуск,
-  уведомления, системный URL handler), единый процесс-координатор без Node/Chromium, малый размер
-  поставки относительно Electron; зрелые crates для HTTP, SQLite, keyring и сериализации.
-- **Svelte + TypeScript**: лёгкий рендер и малый runtime, строгая типизация IPC-DTO, удобная
-  виртуализация/ленивая загрузка длинных списков; i18n EN/RU и темы реализуются на уровне UI.
-- **Явно фиксируем:** Svelte выбран осознанно (не «по умолчанию»); альтернативы рассмотрены ниже.
+- **Core (Rust, фиксируется этим ADR):** headless backend без привязки к shell/UI: domain, auth,
+  GitHub API, SQLite, settings/UI State, sync scheduler, notifications, логирование; доступ к ОС —
+  только через traits/порты. Требования к возможностям ОС (keychain, файловая система, SQLite, окно,
+  автозапуск, уведомления, системный URL handler) не зависят от конкретного runtime.
+- **Shell/runtime (кандидат — Tauri 2, не выбран):** нативный доступ к ОС, единый
+  процесс-координатор, малый размер поставки без обязательного Node/Chromium; зрелые crates для HTTP,
+  SQLite, keyring и сериализации. Выбор runtime и набора плагинов/адаптеров — за владельцем; сравнение
+  кандидатов ниже, решения по ним не приняты.
+- **Frontend (кандидат — Svelte 5 + TypeScript/Vite, не выбран):** лёгкий рендер и малый runtime,
+  строгая типизация IPC-DTO, виртуализация/ленивая загрузка длинных списков; i18n EN/RU и темы
+  реализуются на уровне UI. Фреймворк и сборка UI — за владельцем; UI работает только через
+  IPC-контракт раздела 3.
+- **Явно фиксируем:** границы core, IPC-контракт, хранение, планировщик и безопасность обязательны
+  независимо от выбранных shell/runtime и frontend; Tauri 2 и Svelte 5 — кандидаты, а не решение.
 
 ### 1.1. Альтернативы
 
-| Вариант | Плюсы | Причины отказа для MVP |
+| Вариант | Плюсы | Ограничения и оценка для MVP (решение владельца ожидается) |
 |---|---|---|
-| **Tauri 2 + Rust + Svelte/TS** (выбран) | Малый runtime и установщик; нативные адаптеры ОС и keychain; Rust для auth/сети/SQLite/планировщика; системный WebView | Различия WebView на ОС (см. риски); часть Tauri-плагинов требует проверки на Linux/Windows |
-| Wails v3 + Go + Svelte/React | Малый runtime; Go-backend; знакомый web UI | Меньше зрелость v3 и экосистемы keychain/оконных адаптеров под целевую Linux-матрицу; выбран Rust как единый язык backend/безопасности |
+| **Tauri 2 + Rust + Svelte/TS** (кандидат) | Малый runtime и установщик; нативные адаптеры ОС и keychain; Rust для auth/сети/SQLite/планировщика; системный WebView | Не выбран и не обязателен; различия WebView на ОС (см. риски); часть Tauri-плагинов требует проверки на Linux/Windows |
+| Wails v3 + Go + Svelte/React | Малый runtime; Go-backend; знакомый web UI | Меньше зрелость v3 и экосистемы keychain/оконных адаптеров под целевую Linux-матрицу; Rust-кандидат для core как единый язык backend/безопасности |
 | Qt 6 / C++ | Нативные окна и предсказуемый WebView-независимый UI | Выше стоимость разработки UI, локализации и тестирования; тяжелее стек для команды и CI; не оправдано масштабом MVP |
 | Electron + Chromium/Node | Единый Chromium, зрелая экосистема | Противоречит приоритету Lightweight First (встроенный Chromium/Node, RAM/размер); нет необходимости ради MVP |
 
 Обязательные сравнительные PoC/benchmark Tauri vs Qt **не блокируют MVP** (решение владельца, PRD
-FR-NFR-4). Числовые бюджеты не выдумываются: baseline и пороги регрессии фиксируются после появления
-MVP-профиля по протоколу PRD 5.16; до этого действует качественное требование Lightweight First и
-отсутствие busy-loop/постоянного мониторинга ресурсов.
+FR-NFR-4) и не являются выбором runtime. Выбор shell/runtime и frontend-технологии фиксирует
+владелец до реализации runtime-зависимых частей (см. раздел 12). Числовые бюджеты не выдумываются:
+baseline и пороги регрессии фиксируются после появления MVP-профиля по протоколу PRD 5.16; до этого
+действует качественное требование Lightweight First и отсутствие busy-loop/постоянного мониторинга
+ресурсов.
 
 ## 2. Компонентная схема (C4-уровень контейнеров/компонентов)
 
 ```mermaid
 flowchart TB
-  subgraph UI["Frontend: Svelte + TypeScript (системный WebView)"]
+  subgraph UI["Frontend (технология ожидает решения владельца)"]
     Views["Экраны: Activity, Tasks, Profile, Settings, Notifications"]
     Stores["UI stores, i18n EN/RU, виртуализация"]
-    IPCClient["IPC-клиент: typed invoke/listen"]
+    IPCClient["IPC-клиент: типизированные вызовы/события"]
     Views --> Stores --> IPCClient
   end
 
-  IPC["Tauri IPC: allowlist commands + events; DTO без секретов"]
+  IPC["IPC-контракт (runtime-agnostic): allowlist commands + events; DTO без секретов"]
   IPCClient <--> IPC
 
-  subgraph Rust["Rust core (headless, не зависит от Tauri UI)"]
+  subgraph Rust["Rust core (headless, runtime-agnostic, не зависит от shell/UI)"]
     App["App service / use-cases"]
     Auth["Auth: Device Flow, refresh single-flight, reauth"]
     Api["GitHub API client: REST/GraphQL, ETag/304, rate limits"]
@@ -90,7 +105,7 @@ flowchart TB
 
 ### 2.1. Модули, ответственность и правила зависимостей
 
-| Модуль Rust | Ответственность | Публичный интерфейс (контракт) | Зависит от |
+| Модуль core (Rust) | Ответственность | Публичный интерфейс (контракт) | Зависит от |
 |---|---|---|---|
 | `domain` | Чистые модели, маппинг GitHub → UI, приоритеты, сортировка «приоритет → последняя активность», пороги 24/72 ч по UTC-инстантам, дедуп, правила уведомлений | Типы `Account`, `WorkItem`, `Project`, `TaskView`, `NotificationEvent`, функции `map_*`, `sort_tasks`, `parse_priority`, `NotificationPolicy`; без I/O | — |
 | `auth` | GitHub App Device Flow, refresh single-flight с ротацией, re-auth, Disconnect, AuthState | `AuthService::{status, start_device_flow, poll, cancel, ensure_fresh_token, disconnect}`; события состояния | `domain`, `SecretStore`, `OAuthTransport`, `Clock` |
@@ -99,28 +114,36 @@ flowchart TB
 | `settings` | Основной конфиг и отдельный UI State: defaults, версия схемы, миграции, атомарная запись, импорт/экспорт | `SettingsStore::{load, save, export, import_validated}`; `UiStateStore::{load, save_debounced, reset}` | файловая система |
 | `sync` | Централизованный планировщик, категорийные TTL, single-flight, очередь ручного обновления, отмена, backoff | `SyncScheduler::{start, shutdown, request_manual, status_stream}` | `github`, `storage`, `settings`, `domain`, `Clock` |
 | `notifications` | Локальный центр и нативные уведомления только для 3 подтверждённых категорий; baseline, dedup, лимит ≤1/10 мин на объект | `NotificationService::{evaluate_sync_result, mark_read, list}` | `domain`, `storage`, `Notifier`, `Clock` |
-| `platform` (traits) + `shell` | Окно, геометрия/монитор, drag 50–70%, автозапуск, системный URL handler, OS notifications, пути данных, tray-less lifecycle | `WindowAdapter`, `AutostartAdapter`, `Notifier`, `UrlOpener`, `PathProvider` | Tauri/ОС только в реализации |
+| `platform` (traits) + `shell` | Окно, геометрия/монитор, drag 50–70%, автозапуск, системный URL handler, OS notifications, пути данных, tray-less lifecycle | `WindowAdapter`, `AutostartAdapter`, `Notifier`, `UrlOpener`, `PathProvider` | shell/runtime и ОС только в реализации; конкретный runtime (кандидат — Tauri 2) ожидает решения владельца |
 | `logging` | Структурированные локальные логи, redaction, ротация 5×5 МБ (лимит 25 МБ) | `init_logging`, `Redactor`, `Diagnostics` | `settings`, ФС |
-| `ipc` | Единственная граница frontend↔backend: allowlist Tauri commands/events, валидация DTO, маппинг ошибок | Команды/события раздела 3 | все сервисы |
+| `ipc` | Единственная граница frontend↔backend: allowlist commands/events (транспорт — после выбора shell/runtime), валидация DTO, маппинг ошибок | Команды/события раздела 3 (runtime-agnostic) | все сервисы |
 
 **Правила зависимостей:**
 
-1. `domain` не зависит от I/O, Tauri, сети и БД; доменные тесты быстрые и детерминированные.
+1. `domain` не зависит от I/O, shell/runtime, frontend-стека, сети и БД; доменные тесты быстрые и
+   детерминированные.
 2. Frontend не обращается к GitHub, файлам, SQLite и keychain напрямую; только `ipc`→сервисы.
 3. Токены доступны только `auth`/`SecretStore`; `github` получает токен через `TokenProvider` и не
    пишет его в DTO, логи, ошибки или URL. Frontend получает только `AuthStatus`.
 4. `sync` — единственный владелец фоновых таймеров GitHub-синхронизации и очередей запросов;
    ручное обновление идёт через него, а не создаёт параллельный цикл.
-5. `core` не импортирует Tauri-типы; ОС-интеграции скрыты за traits и подменяются в тестах.
+5. `core` runtime-agnostic: не импортирует типы Tauri или иного конкретного shell/runtime/frontend;
+   ОС-интеграции скрыты за traits и подменяются в тестах. Никакая реализация не может зависеть от
+   неутверждённого runtime.
 6. Зависимости направлены сверху вниз (`ipc → services → domain/ports`), циклов нет.
 
 ## 3. Границы frontend/backend и IPC-контракт
 
-**Frontend (Svelte/TS)** отвечает за представление, темы/прозрачность/масштаб, i18n EN/RU,
-виртуализацию и локальное UI-состояние представления, отображение состояний `fresh/stale/
-unavailable/no_data` (включая «Нет данных»), вызов IPC и подписку на события. **Backend (Rust)**
-отвечает за auth, секреты, сеть, rate limits, планировщик, SQLite, конфиг/UI State, логи, ротацию,
-платформенные адаптеры, уведомления и проверку обновлений.
+**Frontend (технология ожидает решения владельца; кандидат — Svelte/TS)** отвечает за представление,
+темы/прозрачность/масштаб, i18n EN/RU, виртуализацию и локальное UI-состояние представления,
+отображение состояний `fresh/stale/unavailable/no_data` (включая «Нет данных»), вызов IPC и подписку
+на события. **Backend (Rust core, runtime-agnostic)** отвечает за auth, секреты, сеть, rate limits,
+планировщик, SQLite, конфиг/UI State, логи, ротацию, платформенные адаптеры, уведомления и проверку
+обновлений.
+
+IPC-контракт ниже фиксирует намерение и не привязан к конкретному runtime: транспорт (кандидат —
+Tauri IPC) определяется после решения владельца; никакая реализация не может зависеть от Tauri или
+иного неутверждённого runtime/frontend-стека.
 
 IPC — только явный allowlist; generic `fetch`/FS/keychain-команды фронтенду не выдаются.
 Все DTO сериализуются через типизированные контракты, версионируются и не содержат секретов.
@@ -151,8 +174,8 @@ IPC — только явный allowlist; generic `fetch`/FS/keychain-кома�
 
 ```mermaid
 sequenceDiagram
-  participant UI as Svelte UI
-  participant IPC as Tauri IPC
+  participant UI as Frontend UI (стек ожидает решения)
+  participant IPC as IPC contract (runtime-agnostic)
   participant App as Rust App/Use-cases
   participant DB as SQLite cache
   participant S as Sync scheduler
@@ -218,9 +241,9 @@ sequenceDiagram
 `installations`, `repositories`, `projects`, `project_fields`, `project_items`, `issues`,
 `pull_requests`, `timeline_events`, `activity_events`, `contributions`, `notifications`,
 `sync_state`. Свойства: WAL, foreign keys, `busy_timeout`, транзакция на sync-батч, ключи с
-`account_id`, индексы по `node_id`/сортировкам; режим read/write только из Rust. Секреты,
-токены, PAT, client secret в SQLite отсутствуют. Поиск не требует предзагрузки всего: кеш + адресные
-запросы.
+`account_id`, индексы по `node_id`/сортировкам; режим read/write только из core (Rust), не из
+frontend. Секреты, токены, PAT, client secret в SQLite отсутствуют. Поиск не требует предзагрузки
+всего: кеш + адресные запросы.
 
 **Миграции:** `PRAGMA user_version`/таблица миграций; forward-only миграции в транзакции с откатом
 при ошибке; тесты на чистой и предыдущей БД. При повреждении кеша БД пересоздаётся (данные
@@ -259,8 +282,9 @@ sequenceDiagram
 
 **Логи и диагностика:** локальные файлы с уровнями DEBUG/INFO/WARN/ERROR, ротация не более 5 файлов
 по 5 МБ (целевой лимит 25 МБ) с удалением старейшего; redaction токенов/паролей/чувствительных URL;
-без автосбора/отправки и телеметрии. Пути данных/логов определяются Tauri `app_data_dir` под каждую
-ОС и показываются в разделе «Информация».
+без автосбора/отправки и телеметрии. Пути данных/логов определяются платформенным адаптером
+(`PathProvider`) под каждую ОС и показываются в разделе «Информация»; конкретный runtime и каталог —
+после решения владельца (для кандидата Tauri — `app_data_dir`).
 
 ## 7. Планировщик, отмена, таймауты, rate limits и ошибки
 
@@ -309,8 +333,9 @@ backoff+jitter, кеш сохраняется, индикатор ненавяз
   min 360×480 logical px + прокрутка, восстановление геометрии/монитора/DPI, один экземпляр,
   автозапуск (вкл. по умолчанию, отключаем, после ручного выхода не перезапускает до входа),
   системный URL handler, OS notifications, пути данных/логов. Desktop-layer/bottom-level —
-  best-effort; fallback — обычное окно. Реализации — Tauri-плагины/нативные вызовы в `shell`;
-  core работает через traits.
+  best-effort; fallback — обычное окно. Реализации — платформенные плагины/нативные вызовы в `shell`
+  (кандидат — Tauri-плагины; конкретный runtime ожидает решения владельца); core работает через
+  traits.
 
 ## 9. Готовность к будущему multi-account (без реализации в MVP)
 
@@ -321,7 +346,7 @@ backoff+jitter, кеш сохраняется, индикатор ненавяз
 
 ## 10. Стратегия тестирования и подмены GitHub API
 
-- **Rust unit:** domain mapping, сортировка, приоритеты, границы 24/72 ч по фактически прошедшим
+- **Rust unit (core):** domain mapping, сортировка, приоритеты, границы 24/72 ч по фактически прошедшим
   UTC-часам, дедуп/baseline/лимит 10 мин (fake clock 9:59/10:00/10:01), redaction, миграции SQLite,
   CRUD/транзакции/восстановление, валидация config/UI State/импорта, state machine auth.
 - **Integration с mock HTTP:** контракты `C-AUTH-01..05`, `C-PROF-01`, `C-REPO-01/02`,
@@ -331,20 +356,24 @@ backoff+jitter, кеш сохраняется, индикатор ненавяз
   `X-Poll-Interval`, `Retry-After`, 401/403/404/410/422/429/5xx, GraphQL partial, отмены,
   single-flight, shutdown, отсутствие write-запросов/мутаций. Секреты в фикстурах только
   синтетические; native keychain подменяется mock-store только в unit-тестах.
-- **Frontend:** unit/component-тесты (Vitest + Testing Library для Svelte) на состояния
-  загрузки/пусто/«Нет данных»/ошибки, i18n EN/RU, настройки, уведомления, переключение вкладок и
-  виртуализацию; IPC-контракты типизированы и проверяются на согласованность DTO.
-- **CI/QA:** format, lint (clippy/ESLint), unit/integration, сборка Tauri для целевых ОС; без
-  реальных секретов. Live-проверки `L-*` — отдельно, на тестовом GitHub App/аккаунте/организации,
-  redacted-доказательства, не в PR CI; OS-матрица (Windows 11, macOS, Manjaro/Debian Stable KDE
-  Wayland/X11; Ubuntu/Fedora GNOME — дополнительные) — ручные/интеграционные проверки #10/#25/#27.
-  Независимые Code Review и QA — до статуса «Принято» (исполнитель не принимает свою работу).
+- **Frontend:** unit/component-тесты (стек и test runner ожидают решения владельца; кандидат —
+  Vitest + Testing Library для Svelte) на состояния загрузки/пусто/«Нет данных»/ошибки, i18n EN/RU,
+  настройки, уведомления, переключение вкладок и виртуализацию; IPC-контракты типизированы и
+  проверяются на согласованность DTO.
+- **CI/QA:** format, lint (clippy для Rust core; линтер frontend — после выбора технологии, кандидат —
+  ESLint), unit/integration, сборка shell для выбранного runtime (кандидат — Tauri) для целевых ОС;
+  без реальных секретов. До решения владельца runtime-зависимые шаги сборки не закрепляются.
+  Live-проверки `L-*` — отдельно, на тестовом GitHub App/аккаунте/организации, redacted-доказательства,
+  не в PR CI; OS-матрица (Windows 11, macOS, Manjaro/Debian Stable KDE Wayland/X11; Ubuntu/Fedora
+  GNOME — дополнительные) — ручные/интеграционные проверки #10/#25/#27. Независимые Code Review и QA —
+  до статуса «Принято» (исполнитель не принимает свою работу).
 
 ## 11. Риски, ограничения и открытые зависимости
 
-1. **WebView различия:** системные WebView (WebKitGTK, WKWebView, WebView2) по-разному поддерживают
-   прозрачность, шрифты, анимации, drag-зоны и позиционирование. Требуется проверка на матрице ОС;
-   fallback — непрозрачный фон/обычное окно; поведение документируется, а не обещается.
+1. **WebView различия (в случае выбора webview-рантайма, кандидат — Tauri):** системные WebView
+   (WebKitGTK, WKWebView, WebView2) по-разному поддерживают прозрачность, шрифты, анимации, drag-зоны
+   и позиционирование. Требуется проверка на матрице ОС; fallback — непрозрачный фон/обычное окно;
+   поведение документируется, а не обещается.
 2. **Окна и Linux:** Wayland обычно не даёт клиенту задавать координаты окна; desktop-layer/
    bottom-level зависит от DE/WM/compositor (X11 EWMH, Layer Shell); always-on-top запрещён.
    Конкретные версии ОС/пакеты/сессии — техническая зависимость #5/#10/#25; поддержка не
@@ -364,15 +393,32 @@ backoff+jitter, кеш сохраняется, индикатор ненавяз
 5. **Keychain:** Linux Secret Service может отсутствовать/быть заблокирован; при недоступности —
    понятная ошибка без plaintext-fallback. Синхронные вызовы keyring — только в отдельном потоке;
    mock-store не должен попасть в release.
-6. **Benchmark:** обязательные сравнительные замеры Tauri vs Qt не требуются; baseline/пороги
-   регрессии фиксируются после MVP-профиля по PRD 5.16. До этого числовые цели не заявляются.
+6. **Benchmark:** сравнительные замеры кандидатов shell/runtime (Tauri vs Qt) не требуются для MVP и
+   не являются выбором runtime; baseline/пороги регрессии фиксируются после MVP-профиля по PRD 5.16.
+   До этого числовые цели не заявляются.
 7. **Границы MVP:** нет multi-account UI, write-операций, GitHub Notifications feed, auto-update,
    автоматического резервного копирования, отдельных настроек шрифта/плотности/скругления,
    собственного backend и телеметрии.
+8. **Неутверждённый runtime/frontend:** shell/runtime (кандидат — Tauri 2) и frontend-технология
+   (кандидат — Svelte 5) не выбраны; преждевременная привязка к ним усложнит альтернативы. Митигация —
+   runtime-agnostic core, traits/порты, IPC-контракт и owner decision gate (раздел 12);
+   runtime-зависимые реализации не начинаются до решения владельца.
 
 ## 12. Статус и блокеры приёмки
 
-- ADR фиксирует решения для параллельной реализации и **не реализует код** и не переписывает PRD.
+- ADR фиксирует архитектурные границы и контракты (core/IPC) для параллельной реализации и
+  **не реализует код** и не переписывает PRD.
+- **Owner decision gate (до реализации runtime/frontend-зависимых частей):**
+  - Выбор shell/runtime (кандидат — Tauri 2) и frontend-технологии (кандидат — Svelte 5 +
+    TypeScript/Vite) — за владельцем продукта; отдельное решение/ADR требуется до начала
+    runtime-зависимой реализации. Ни Tauri 2, ни Svelte 5 не считаются выбранными или обязательными.
+  - До решения core остаётся runtime-agnostic: domain, GitHub API, storage, settings, sync,
+    notifications, logging, security и IPC-контракт не зависят от Tauri/Svelte/иного runtime; никакая
+    реализация не может зависеть от неутверждённого runtime или frontend-стека.
+  - Runtime-зависимые адаптеры (`shell`, транспорт IPC, UI), их тесты и CI-сборки не считаются
+    окончательными до утверждения runtime; при выборе иных технологий обновляется только
+    runtime/frontend-часть ADR, границы core и контракты сохраняются.
+  - Статус ADR остаётся `Proposed`.
 - **Блокер:** независимый Code Review (архитектурные риски) и QA-проверка превратимости решений в
   тесты **недоступны в рамках этой задачи** (один исполнитель, ревьюер не назначен). Поэтому
   статус — `Proposed`, а не `Accepted`; Vikunja #5 не переводится в Done/«Принято».
