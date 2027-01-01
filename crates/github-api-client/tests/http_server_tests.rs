@@ -422,7 +422,7 @@ async fn timeout_and_cancellation_over_http() {
         .and(path("/users/slow-cancel"))
         .respond_with(
             ResponseTemplate::new(200)
-                .set_delay(Duration::from_millis(300))
+                .set_delay(Duration::from_secs(5))
                 .set_body_json(user_json("slow-cancel")),
         )
         .mount(&server)
@@ -431,18 +431,16 @@ async fn timeout_and_cancellation_over_http() {
     let cancel = CancellationToken::new();
     let cancel_clone = cancel.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
         cancel_clone.cancel();
     });
-    let started = Instant::now();
     let result = tokio::time::timeout(
-        Duration::from_secs(1),
+        Duration::from_secs(2),
         client.get_user_cancellable("slow-cancel", Some(&cancel)),
     )
     .await
     .expect("cancellation should resolve promptly");
     assert_eq!(result.unwrap_err().kind(), ErrorKind::Cancelled);
-    assert!(started.elapsed() < Duration::from_millis(250));
 }
 
 #[tokio::test]

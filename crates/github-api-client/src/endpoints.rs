@@ -351,8 +351,7 @@ impl SearchRepositoriesParams {
 }
 
 fn validate_issue_search_query(query: &str) -> Result<()> {
-    let lower = query.to_ascii_lowercase();
-    if lower.contains("is:issue") || lower.contains("is:pull-request") {
+    if issue_search_has_required_qualifier(query) {
         Ok(())
     } else {
         Err(GitHubError::InvalidRequest {
@@ -360,6 +359,45 @@ fn validate_issue_search_query(query: &str) -> Result<()> {
                 .to_string(),
         })
     }
+}
+
+/// True when the query contains a real top-level `is:issue` or
+/// `is:pull-request` qualifier token. Quoted phrases and longer/embedded
+/// tokens such as `is:issues`, `foo-is:issue`, or `"is:issue"` do not count.
+fn issue_search_has_required_qualifier(query: &str) -> bool {
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut escaped = false;
+    let check_token = |token: &str| {
+        !token.contains('"')
+            && (token.eq_ignore_ascii_case("is:issue")
+                || token.eq_ignore_ascii_case("is:pull-request"))
+    };
+    for ch in query.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => {
+                current.push(ch);
+                escaped = true;
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                current.push(ch);
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if check_token(&current) {
+                    return true;
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    check_token(&current)
 }
 
 // ---------------------------------------------------------------------------
@@ -633,7 +671,7 @@ impl GitHubClient {
         .await
     }
 
-    // ----- Issues (I1-I7) ---------------------------------------------------
+    // ----- Issues (I1-I8) ---------------------------------------------------
 
     /// Paginate `GET /issues` (returns Issues and PRs; filter by `pull_request`).
     pub fn paginate_issues(&self, params: &IssueListParams) -> Paginator<Vec<Issue>> {
@@ -1325,3 +1363,45 @@ impl GitHubClient {
 /// Ensure wrappers implementing `PagePayload` are usable in paginators.
 #[allow(dead_code)]
 fn _assert_page_payload<T: PagePayload>() {}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_issue_search_query;
+    use crate::error::ErrorKind;
+
+    #[test]
+    fn validates_real_issue_search_qualifier_tokens() {
+        for valid in [
+            "is:issue",
+            "is:issue is:open",
+            "IS:PULL-REQUEST repo:octo/hello",
+            "mentions:octocat is:issue",
+            "  is:pull-request   label:\"bug fix\" ",
+        ] {
+            assert!(
+                validate_issue_search_query(valid).is_ok(),
+                "expected valid search query: {valid}"
+            );
+        }
+        for invalid in [
+            "",
+            "assignee:octocat",
+            "is:issues",
+            "is:pull-requested",
+            "foo-is:issue",
+            "notis:issue",
+            "is:issue2",
+            "\"is:issue\"",
+            "body:\"is:issue\"",
+            "foo\" is:issue",
+            "is:issue,",
+        ] {
+            let error = validate_issue_search_query(invalid).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ErrorKind::InvalidRequest,
+                "expected invalid search query: {invalid}"
+            );
+        }
+    }
+}

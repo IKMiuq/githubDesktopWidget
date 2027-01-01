@@ -282,40 +282,54 @@ impl<T: DeserializeOwned + PagePayload> Paginator<T> {
             self.finished = true;
             return Ok(None);
         }
-        let Some(url) = self.next_url.take() else {
+        let Some(url) = self.next_url.clone() else {
             self.finished = true;
             return Ok(None);
         };
         let key = canonical_url_string(&url);
-        if !self.seen.insert(key) {
+        if self.seen.contains(&key) {
             self.finished = true;
+            self.next_url = None;
             return Err(GitHubError::InvalidResponse {
                 endpoint: format!("GET {}", url.path()),
                 message: "pagination cycle detected in Link header".to_string(),
             });
         }
+        // Keep `next_url` and `seen` untouched until the page request succeeds
+        // so a transient error (network/timeout/server/cancellation) can be
+        // retried on the next call instead of silently ending pagination.
         let outcome = self
             .client
             .get_page_conditional::<T>(url.clone(), cancel)
             .await?;
         let meta = outcome.meta();
         let next = match meta.links.next.as_deref() {
-            Some(link) => self.client.resolve_link(&url, link)?,
+            Some(link) => match self.client.resolve_link(&url, link) {
+                Ok(next) => next,
+                Err(error) => {
+                    self.finished = true;
+                    self.next_url = None;
+                    return Err(error);
+                }
+            },
             None => None,
         };
         if let Some(next_url) = next {
-            if canonical_url_string(&next_url) == canonical_url_string(&url)
-                || self.seen.contains(&canonical_url_string(&next_url))
-            {
+            let next_key = canonical_url_string(&next_url);
+            if next_key == key || self.seen.contains(&next_key) {
                 self.finished = true;
+                self.next_url = None;
                 return Err(GitHubError::InvalidResponse {
                     endpoint: format!("GET {}", url.path()),
                     message: "pagination cycle detected in Link header".to_string(),
                 });
             }
+            self.seen.insert(key);
             self.next_url = Some(next_url);
         } else {
+            self.seen.insert(key);
             self.finished = true;
+            self.next_url = None;
         }
         self.pages_fetched += 1;
         if let FetchOutcome::Modified { data, .. } = &outcome {

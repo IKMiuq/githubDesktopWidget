@@ -16,7 +16,8 @@ refresh/rotation, хранения токенов и без каких-либо 
   в обычной сборке для контрактных тестов #15/#16/#22/QA.
 - **Pagination** по `Link` header (`rel="next"`), без ручной сборки URL страниц:
   cursor (`before`/`after`) и page-пагинация, проверка origin ссылки, защита от
-  циклов и лимиты `max_pages`/`max_items`.
+  циклов и лимиты `max_pages`/`max_items`; при временной ошибке загрузки
+  страницы состояние не сдвигается, и `next_page()` можно повторить.
 - **ETag/conditional requests**: `ETag` + `Last-Modified` кешируются по
   каноническому URL + namespace аккаунта + режиму auth; отправляются
   `If-None-Match`/`If-Modified-Since`; `304` не заменяет данные, сохраняет
@@ -165,13 +166,13 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-- `src/*` — 17 unit-тестов (парсинг `Link`, `Retry-After`/HTTP-date, backoff/jitter,
-  GraphQL mutation guard, redaction, rate-limit tracker).
-- `tests/mock_transport_tests.rs` — 24 контрактных теста с `MockTransport` и
-  `FakeTime`: заголовки/auth, ETag/304, пагинация/циклы/чужой origin, 403/429/5xx,
-  Retry-After, backoff+jitter, bounded retries, отмена, классификация ошибок,
-  типизированные DTO, GraphQL partial/rate-limit/401 vs permission, отсутствие
-  write-запросов в журнале.
+- `src/*` — 18 unit-тестов (парсинг `Link`, `Retry-After`/HTTP-date, backoff/jitter,
+  GraphQL mutation guard, redaction, rate-limit tracker, qualifier-токены поиска).
+- `tests/mock_transport_tests.rs` — 25 контрактных тестов с `MockTransport` и
+  `FakeTime`: заголовки/auth, ETag/304, пагинация/циклы/чужой origin/повтор после
+  ошибки, 403/429/5xx, Retry-After, backoff+jitter, bounded retries, отмена,
+  классификация ошибок, типизированные DTO, GraphQL partial/rate-limit/401 vs
+  permission, отсутствие write-запросов в журнале.
 - `tests/http_server_tests.rs` — 9 интеграционных тестов с реальным HTTP через
   `ReqwestTransport` и `wiremock` (mock HTTP server): заголовки, ETag/304,
   пагинация, `Retry-After`, 401/403/404/410/422/503, GraphQL POST, timeout,

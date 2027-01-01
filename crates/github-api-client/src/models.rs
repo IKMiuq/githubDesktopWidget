@@ -372,7 +372,7 @@ pub struct GitHubEvent {
 }
 
 // ---------------------------------------------------------------------------
-// Issues, comments, timeline, issue fields (I1-I7)
+// Issues, comments, timeline, issue fields (I1-I8)
 // ---------------------------------------------------------------------------
 
 /// Issue/PR label.

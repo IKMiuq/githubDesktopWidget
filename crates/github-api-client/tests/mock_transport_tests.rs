@@ -335,6 +335,65 @@ async fn pagination_304_reuses_cached_link_header_and_cursor_urls() {
 }
 
 #[tokio::test]
+async fn pagination_recovers_after_transient_page_error() {
+    let (client, transport, _time) = setup(retry(0));
+    let page1_link = issues_page_link("https://api.github.com", 1, Some(2));
+    transport.push_error(TransportError::Network {
+        message: "temporary reset".to_string(),
+    });
+    transport.push_response(
+        200,
+        &[("link", &page1_link), ("etag", "\"issues-p1\"")],
+        &json!([{"id": 1, "number": 1, "title": "one", "state": "open"}]).to_string(),
+    );
+    transport.push_response(
+        200,
+        &[("etag", "\"issues-p2\"")],
+        &json!([{"id": 2, "number": 2, "title": "two", "state": "open"}]).to_string(),
+    );
+
+    let params = IssueListParams {
+        per_page: Some(1),
+        ..Default::default()
+    };
+    let mut paginator = client.paginate_repo_issues("octo", "hello", &params);
+    let err = paginator.next_page().await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Network);
+    assert_eq!(transport.request_count(), 1);
+    assert_eq!(paginator.pages_fetched(), 0);
+    assert!(paginator.next_url().is_some());
+
+    // Retrying after the failed request must request the same page again.
+    let page = paginator
+        .next_page()
+        .await
+        .unwrap()
+        .expect("first page after retry");
+    match page {
+        FetchOutcome::Modified { data, .. } => assert_eq!(data[0].title, "one"),
+        FetchOutcome::NotModified { .. } => panic!("unexpected 304"),
+    }
+    assert_eq!(transport.request_count(), 2);
+    assert_eq!(
+        transport.requests()[1].url.as_str(),
+        "https://api.github.com/repos/octo/hello/issues?per_page=1"
+    );
+    assert_eq!(paginator.pages_fetched(), 1);
+
+    let page = paginator.next_page().await.unwrap().expect("second page");
+    match page {
+        FetchOutcome::Modified { data, .. } => assert_eq!(data[0].title, "two"),
+        FetchOutcome::NotModified { .. } => panic!("unexpected 304"),
+    }
+    assert_eq!(transport.request_count(), 3);
+    assert_eq!(
+        transport.requests()[2].url.as_str(),
+        "https://api.github.com/repos/octo/hello/issues?page=2&per_page=1"
+    );
+    assert!(paginator.next_page().await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn pagination_rejects_cycles_and_off_origin_links_without_sending() {
     let (client, transport, _time) = setup(retry(0));
     // Self-cycle: Link next == current page.
@@ -773,26 +832,35 @@ async fn cancellation_before_request_during_transport_and_during_backoff() {
 
     // In-flight transport cancellation.
     let (client, _transport, _time) = setup(retry(2));
+    let started = Arc::new(tokio::sync::Notify::new());
     let client_for_pending = GitHubClient::from_parts(
         base_config(retry(2)),
         ClientDependencies::new(
-            Arc::new(PendingTransport),
+            Arc::new(PendingTransport {
+                started: Arc::clone(&started),
+            }),
             Arc::new(StaticTokenProvider::bearer(TOKEN)),
         ),
     );
     let _ = client; // keep helper used
     let cancel = CancellationToken::new();
-    let cancel_clone = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        cancel_clone.cancel();
+    let pending_request = tokio::spawn({
+        let client = client_for_pending.clone();
+        let cancel = cancel.clone();
+        async move {
+            client
+                .get_authenticated_user_cancellable(Some(&cancel))
+                .await
+        }
     });
-    let result = tokio::time::timeout(
-        Duration::from_secs(1),
-        client_for_pending.get_authenticated_user_cancellable(Some(&cancel)),
-    )
-    .await
-    .expect("cancellation should resolve the request");
+    tokio::time::timeout(Duration::from_secs(1), started.notified())
+        .await
+        .expect("request should reach the transport");
+    cancel.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), pending_request)
+        .await
+        .expect("cancellation should resolve the request")
+        .expect("request task should not panic");
     assert_eq!(result.unwrap_err().kind(), ErrorKind::Cancelled);
 
     // Cancellation while sleeping between retries.
@@ -800,26 +868,42 @@ async fn cancellation_before_request_during_transport_and_during_backoff() {
     time.set_block_sleeps(true);
     transport.push_json(503, &[], &json!({"message":"unavailable"}));
     let cancel = CancellationToken::new();
-    let cancel_clone = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        cancel_clone.cancel();
+    let sleeping_request = tokio::spawn({
+        let client = client.clone();
+        let cancel = cancel.clone();
+        async move {
+            client
+                .get_authenticated_user_cancellable(Some(&cancel))
+                .await
+        }
     });
-    let result = tokio::time::timeout(
-        Duration::from_secs(1),
-        client.get_authenticated_user_cancellable(Some(&cancel)),
-    )
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while transport.request_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
     .await
-    .expect("cancellation should interrupt backoff sleep");
+    .expect("request should reach the transport before cancel");
+    cancel.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), sleeping_request)
+        .await
+        .expect("cancellation should interrupt backoff sleep")
+        .expect("request task should not panic");
     assert_eq!(result.unwrap_err().kind(), ErrorKind::Cancelled);
     assert_eq!(transport.request_count(), 1);
 }
 
-struct PendingTransport;
+struct PendingTransport {
+    started: Arc<tokio::sync::Notify>,
+}
 
 impl Transport for PendingTransport {
     fn send<'a>(&'a self, _request: HttpRequest) -> TransportFuture<'a> {
-        Box::pin(std::future::pending())
+        let started = Arc::clone(&self.started);
+        Box::pin(async move {
+            started.notify_one();
+            std::future::pending().await
+        })
     }
 }
 
