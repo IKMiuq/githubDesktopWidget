@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cache::{CacheFailure, CacheUpdate, SyncCache};
 use crate::category::{effective_interval, SyncCategory};
-use crate::error::SyncErrorInfo;
+use crate::error::{SyncErrorInfo, SyncErrorKind};
 use crate::executor::{ExecutorRateLimitBlocks, SyncExecutor, SyncRequest, SyncTrigger};
 use crate::interval::{SyncInterval, SyncSettings, DEFAULT_REFRESH_INTERVAL_SECONDS};
 use crate::status::{
@@ -87,7 +87,6 @@ struct SchedulerState {
     paused_until: Option<SystemTime>,
     last_attempt_at: Option<SystemTime>,
     last_success_at: Option<SystemTime>,
-    last_error: Option<SyncErrorInfo>,
     categories: BTreeMap<SyncCategory, CategoryState>,
 }
 
@@ -113,7 +112,6 @@ impl SchedulerState {
             paused_until: None,
             last_attempt_at: None,
             last_success_at: None,
-            last_error: None,
             categories,
         }
     }
@@ -148,7 +146,7 @@ impl SchedulerState {
                 in_flight: cat.in_flight,
                 last_attempt_at: cat.last_attempt_at,
                 last_success_at: cat.last_success_at,
-                last_error: cat.last_error.clone(),
+                last_error: active_error(cat.last_error.as_ref(), now).cloned(),
                 next_attempt_at: cat.next_attempt_at,
                 consecutive_failures: cat.consecutive_failures,
                 last_poll_interval: cat.last_poll_interval,
@@ -165,7 +163,7 @@ impl SchedulerState {
             in_flight,
             last_attempt_at: self.last_attempt_at,
             last_success_at: self.last_success_at,
-            last_error: self.last_error.clone(),
+            last_error: latest_error(&self.categories, now),
             next_cycle_at,
             categories,
         }
@@ -609,6 +607,7 @@ impl SyncScheduler {
         }
 
         let now = self.inner.time.now();
+        let account_id = self.with_state(|state| state.settings.account_id);
         let (state_pause, poll_floor) = self.with_state(|state| {
             (
                 state.paused_until,
@@ -623,19 +622,13 @@ impl SyncScheduler {
         let category_until = blocks.category_until.filter(|until| *until > now);
         let rate_until = max_time(global_until, category_until);
         if let Some(until) = rate_until {
-            let existing_error = self.with_state(|state| {
-                state
-                    .categories
-                    .get(&category)
-                    .and_then(|cat| cat.last_error.clone())
-            });
-            let error =
-                existing_error.unwrap_or_else(|| SyncErrorInfo::rate_limited_until(until, now));
+            let error = SyncErrorInfo::rate_limited_until(until, now);
             self.with_state(|state| {
                 if let Some(global) = global_until {
                     state.paused_until = max_time(state.paused_until, Some(global));
                 }
                 if let Some(cat) = state.categories.get_mut(&category) {
+                    cat.last_error = Some(error.clone());
                     cat.next_attempt_at = max_time(cat.next_attempt_at, Some(until));
                 }
             });
@@ -670,7 +663,6 @@ impl SyncScheduler {
         }
 
         let attempt_time = self.inner.time.now();
-        let account_id = self.with_state(|state| state.settings.account_id);
         let status = self.with_state(|state| {
             state.last_attempt_at = Some(attempt_time);
             if let Some(cat) = state.categories.get_mut(&category) {
@@ -701,6 +693,7 @@ impl SyncScheduler {
         match result {
             Ok(result) => {
                 if result.changed && result.data.is_none() {
+                    self.inner.executor.on_cache_commit(category, false);
                     let error_info = SyncErrorInfo::internal(
                         "executor reported modified result without data",
                         finished_at,
@@ -748,6 +741,7 @@ impl SyncScheduler {
                 };
                 match self.inner.cache.commit(&update) {
                     Err(cache_error) => {
+                        self.inner.executor.on_cache_commit(category, false);
                         let error_info = SyncErrorInfo::cache(cache_error.to_string(), finished_at);
                         let failure = CacheFailure {
                             account_id,
@@ -780,6 +774,7 @@ impl SyncScheduler {
                         self.finish_run(category, Some(&mut guard), outcome)
                     }
                     Ok(()) => {
+                        self.inner.executor.on_cache_commit(category, true);
                         let blocks = self.inner.executor.rate_limit_blocks(category, finished_at);
                         let global_block = blocks.global_until.filter(|until| *until > finished_at);
                         let category_block =
@@ -911,7 +906,6 @@ impl SyncScheduler {
                 cat.completed_seq = cat.completed_seq.saturating_add(1);
                 cat.last_outcome = Some(outcome.clone());
             }
-            state.last_error = latest_error(&state.categories);
             state.status_at(now)
         });
         if let Some(guard) = guard {
@@ -1012,10 +1006,20 @@ fn manual_scope(scope: Option<&[SyncCategory]>) -> Vec<SyncCategory> {
     }
 }
 
-fn latest_error(categories: &BTreeMap<SyncCategory, CategoryState>) -> Option<SyncErrorInfo> {
+fn active_error(error: Option<&SyncErrorInfo>, now: SystemTime) -> Option<&SyncErrorInfo> {
+    error.filter(|error| {
+        !(error.kind == SyncErrorKind::RateLimited
+            && error.retry_at.is_some_and(|retry_at| retry_at <= now))
+    })
+}
+
+fn latest_error(
+    categories: &BTreeMap<SyncCategory, CategoryState>,
+    now: SystemTime,
+) -> Option<SyncErrorInfo> {
     categories
         .values()
-        .filter_map(|category| category.last_error.as_ref())
+        .filter_map(|category| active_error(category.last_error.as_ref(), now))
         .max_by_key(|error| error.occurred_at)
         .cloned()
 }

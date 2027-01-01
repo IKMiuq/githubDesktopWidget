@@ -1,8 +1,12 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use github_api_client::{
     ClientConfig, FetchOutcome, GitHubClient, GitHubError, GraphQlOutcome, IssueListParams,
-    PageParams, ProjectListParams, RepositoryListParams, ResponseMeta,
+    PageParams, ProjectListParams, ProjectV2, RepositoryListParams, ResponseMeta, ValidatorEntry,
+    ValidatorStore,
 };
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -53,16 +57,120 @@ impl GitHubSyncConfig {
 /// Notifications endpoints are never requested. ETag/304, rate limits,
 /// Retry-After and bounded retries remain handled by the client; this executor
 /// translates fetch outcomes into scheduler payloads.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GitHubSyncExecutor {
     client: GitHubClient,
     config: GitHubSyncConfig,
+    pending: Arc<Mutex<HashMap<SyncCategory, PendingMetadata>>>,
+    committed_projects: Arc<Mutex<HashMap<String, Vec<ProjectV2>>>>,
+}
+
+impl fmt::Debug for GitHubSyncExecutor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GitHubSyncExecutor")
+            .field("client", &self.client)
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+struct PendingMetadata {
+    validators: ValidatorStage,
+    projects_by_org: Option<HashMap<String, Vec<ProjectV2>>>,
+}
+
+struct ValidatorStageState {
+    base: Arc<dyn ValidatorStore>,
+    pending: Mutex<HashMap<String, Option<ValidatorEntry>>>,
+}
+
+/// Validator store wrapper that buffers writes until the scheduler's atomic
+/// cache commit succeeds. Reads always use the last committed store so a
+/// staged 2xx ETag can never produce a later 304 before the payload is cached.
+struct StagedValidatorStore {
+    state: Arc<ValidatorStageState>,
+}
+
+impl StagedValidatorStore {
+    fn new(base: Arc<dyn ValidatorStore>) -> (Arc<Self>, ValidatorStage) {
+        let state = Arc::new(ValidatorStageState {
+            base,
+            pending: Mutex::new(HashMap::new()),
+        });
+        (
+            Arc::new(Self {
+                state: Arc::clone(&state),
+            }),
+            ValidatorStage { state },
+        )
+    }
+}
+
+impl ValidatorStore for StagedValidatorStore {
+    fn get(&self, key: &str) -> Option<ValidatorEntry> {
+        self.state.base.get(key)
+    }
+
+    fn put(&self, key: &str, entry: ValidatorEntry) {
+        let value = if entry.has_data() { Some(entry) } else { None };
+        lock_mutex(&self.state.pending).insert(key.to_string(), value);
+    }
+
+    fn remove(&self, key: &str) {
+        lock_mutex(&self.state.pending).insert(key.to_string(), None);
+    }
+}
+
+struct ValidatorStage {
+    state: Arc<ValidatorStageState>,
+}
+
+impl ValidatorStage {
+    fn commit(self) {
+        let pending = {
+            let mut guard = lock_mutex(&self.state.pending);
+            std::mem::take(&mut *guard)
+        };
+        for (key, entry) in pending {
+            match entry {
+                Some(entry) => self.state.base.put(&key, entry),
+                None => self.state.base.remove(&key),
+            }
+        }
+    }
+}
+
+/// Validator view that never sends conditional headers but still stages any
+/// validators returned by the response. Used only as a fallback when a 304
+/// arrives for an organization whose committed Projects snapshot is missing.
+struct FreshReadValidatorStore {
+    staging: Arc<StagedValidatorStore>,
+}
+
+impl ValidatorStore for FreshReadValidatorStore {
+    fn get(&self, _key: &str) -> Option<ValidatorEntry> {
+        None
+    }
+
+    fn put(&self, key: &str, entry: ValidatorEntry) {
+        self.staging.put(key, entry);
+    }
+
+    fn remove(&self, key: &str) {
+        self.staging.remove(key);
+    }
 }
 
 impl GitHubSyncExecutor {
     /// Wrap an already configured API client and executor config.
     pub fn new(client: GitHubClient, config: GitHubSyncConfig) -> Self {
-        Self { client, config }
+        Self {
+            client,
+            config,
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            committed_projects: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
     /// Borrow the underlying #14 client.
@@ -77,6 +185,7 @@ impl GitHubSyncExecutor {
 
     async fn fetch_tasks(
         &self,
+        client: &GitHubClient,
         request: &SyncRequest<'_>,
     ) -> Result<CategorySyncResult, GitHubError> {
         let params = IssueListParams {
@@ -85,8 +194,7 @@ impl GitHubSyncExecutor {
             per_page: Some(100),
             ..IssueListParams::default()
         };
-        let outcome = self
-            .client
+        let outcome = client
             .list_issues_cancellable(&params, Some(request.cancel))
             .await?;
         match outcome {
@@ -102,6 +210,7 @@ impl GitHubSyncExecutor {
 
     async fn fetch_events(
         &self,
+        client: &GitHubClient,
         request: &SyncRequest<'_>,
     ) -> Result<CategorySyncResult, GitHubError> {
         let login = self.config.login.trim();
@@ -114,8 +223,7 @@ impl GitHubSyncExecutor {
             per_page: Some(100),
             page: None,
         };
-        let outcome = self
-            .client
+        let outcome = client
             .list_user_events_cancellable(login, &params, Some(request.cancel))
             .await?;
         match outcome {
@@ -131,10 +239,10 @@ impl GitHubSyncExecutor {
 
     async fn fetch_repositories(
         &self,
+        client: &GitHubClient,
         request: &SyncRequest<'_>,
     ) -> Result<CategorySyncResult, GitHubError> {
-        let profile_outcome = self
-            .client
+        let profile_outcome = client
             .get_authenticated_user_cancellable(Some(request.cancel))
             .await?;
         let (profile_data, profile_meta) = match profile_outcome {
@@ -144,8 +252,7 @@ impl GitHubSyncExecutor {
 
         // Only the first page (10 repositories) is synchronized; later pages
         // are lazy-loaded by the UI/domain layer.
-        let repositories_outcome = self
-            .client
+        let repositories_outcome = client
             .paginate_user_repositories(&RepositoryListParams {
                 per_page: Some(10),
                 ..RepositoryListParams::default()
@@ -193,28 +300,30 @@ impl GitHubSyncExecutor {
 
     async fn fetch_projects(
         &self,
+        client: &GitHubClient,
+        fresh_client: &GitHubClient,
         request: &SyncRequest<'_>,
-    ) -> Result<CategorySyncResult, GitHubError> {
+    ) -> Result<(CategorySyncResult, Option<HashMap<String, Vec<ProjectV2>>>), GitHubError> {
         if self.config.organizations.is_empty() {
-            return Ok(CategorySyncResult::not_modified());
+            return Ok((CategorySyncResult::not_modified(), None));
         }
         let params = ProjectListParams {
             per_page: Some(100),
             ..ProjectListParams::default()
         };
-        let mut projects = Vec::new();
+        let cached_projects = lock_mutex(&self.committed_projects).clone();
+        let mut modified_by_org: HashMap<String, Vec<ProjectV2>> = HashMap::new();
         let mut changed = false;
         let mut poll_interval: Option<Duration> = None;
         let mut etag: Option<String> = None;
         for organization in &self.config.organizations {
-            let outcome = self
-                .client
+            let outcome = client
                 .list_org_projects_v2_cancellable(organization, &params, Some(request.cancel))
                 .await?;
             match outcome {
                 FetchOutcome::Modified { data, meta } => {
                     changed = true;
-                    projects.extend(data);
+                    modified_by_org.insert(organization.clone(), data);
                     merge_meta(&meta, &mut poll_interval, &mut etag);
                 }
                 FetchOutcome::NotModified { meta } => {
@@ -222,18 +331,68 @@ impl GitHubSyncExecutor {
                 }
             }
         }
+        if !changed {
+            return Ok((
+                CategorySyncResult {
+                    changed: false,
+                    data: None,
+                    items: 0,
+                    poll_interval,
+                    etag,
+                },
+                None,
+            ));
+        }
+
+        // A mixed 200/304 response must still produce the full category
+        // snapshot. Unchanged organizations come from the last committed
+        // snapshot (or an explicit unconditional refetch when no in-memory
+        // snapshot is available), never from a partial 200-only list.
+        let mut projects = Vec::new();
+        let mut snapshot = HashMap::new();
+        for organization in &self.config.organizations {
+            let data = if let Some(data) = modified_by_org.remove(organization) {
+                data
+            } else if let Some(cached) = cached_projects.get(organization) {
+                cached.clone()
+            } else {
+                match fresh_client
+                    .list_org_projects_v2_cancellable(organization, &params, Some(request.cancel))
+                    .await?
+                {
+                    FetchOutcome::Modified { data, meta } => {
+                        merge_meta(&meta, &mut poll_interval, &mut etag);
+                        data
+                    }
+                    FetchOutcome::NotModified { .. } => {
+                        return Err(GitHubError::InvalidResponse {
+                            endpoint: format!("GET /orgs/{organization}/projectsV2"),
+                            message: "organization projects were not modified but no committed \
+                                      snapshot is available"
+                                .to_string(),
+                        });
+                    }
+                }
+            };
+            snapshot.insert(organization.clone(), data.clone());
+            projects.extend(data);
+        }
         let items = projects.len();
-        Ok(CategorySyncResult {
-            changed,
-            data: changed.then_some(SyncData::Projects { projects }),
-            items: if changed { items } else { 0 },
-            poll_interval,
-            etag,
-        })
+        Ok((
+            CategorySyncResult {
+                changed: true,
+                data: Some(SyncData::Projects { projects }),
+                items,
+                poll_interval,
+                etag,
+            },
+            Some(snapshot),
+        ))
     }
 
     async fn fetch_contributions(
         &self,
+        client: &GitHubClient,
         request: &SyncRequest<'_>,
     ) -> Result<CategorySyncResult, GitHubError> {
         let to = OffsetDateTime::from(request.now);
@@ -248,8 +407,7 @@ impl GitHubSyncExecutor {
             .map_err(|_| GitHubError::InvalidRequest {
                 message: "failed to format contributions range end".to_string(),
             })?;
-        let outcome = self
-            .client
+        let outcome = client
             .fetch_contributions_cancellable(&from_text, &to_text, Some(request.cancel))
             .await?;
         match outcome {
@@ -284,13 +442,35 @@ impl SyncExecutor for GitHubSyncExecutor {
             if request.cancel.is_cancelled() {
                 return Err(GitHubError::Cancelled);
             }
-            match request.category {
-                SyncCategory::Tasks => self.fetch_tasks(&request).await,
-                SyncCategory::Events => self.fetch_events(&request).await,
-                SyncCategory::Repositories => self.fetch_repositories(&request).await,
-                SyncCategory::Projects => self.fetch_projects(&request).await,
-                SyncCategory::Contributions => self.fetch_contributions(&request).await,
-            }
+            let (staged, stage) = StagedValidatorStore::new(self.client.validators());
+            let client = self.client.with_validator_store(staged.clone());
+            let mut projects_by_org = None;
+            let result = match request.category {
+                SyncCategory::Tasks => self.fetch_tasks(&client, &request).await?,
+                SyncCategory::Events => self.fetch_events(&client, &request).await?,
+                SyncCategory::Repositories => self.fetch_repositories(&client, &request).await?,
+                SyncCategory::Projects => {
+                    let fresh_client =
+                        self.client
+                            .with_validator_store(Arc::new(FreshReadValidatorStore {
+                                staging: Arc::clone(&staged),
+                            }));
+                    let (result, projects) = self
+                        .fetch_projects(&client, &fresh_client, &request)
+                        .await?;
+                    projects_by_org = projects;
+                    result
+                }
+                SyncCategory::Contributions => self.fetch_contributions(&client, &request).await?,
+            };
+            lock_mutex(&self.pending).insert(
+                request.category,
+                PendingMetadata {
+                    validators: stage,
+                    projects_by_org,
+                },
+            );
+            Ok(result)
         })
     }
 
@@ -317,6 +497,18 @@ impl SyncExecutor for GitHubSyncExecutor {
     fn cancel_all(&self) {
         self.client.cancel_all();
     }
+
+    fn on_cache_commit(&self, category: SyncCategory, committed: bool) {
+        let pending = lock_mutex(&self.pending).remove(&category);
+        if let Some(pending) = pending {
+            if committed {
+                pending.validators.commit();
+                if let Some(projects) = pending.projects_by_org {
+                    *lock_mutex(&self.committed_projects) = projects;
+                }
+            }
+        }
+    }
 }
 
 fn with_meta(mut result: CategorySyncResult, meta: &ResponseMeta) -> CategorySyncResult {
@@ -336,6 +528,12 @@ fn merge_meta(
     if etag.is_none() {
         *etag = meta.etag.clone();
     }
+}
+
+fn lock_mutex<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Create a default `ClientConfig` helper for runtime adapters without

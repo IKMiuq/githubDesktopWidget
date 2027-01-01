@@ -293,6 +293,28 @@ impl GitHubClient {
         Arc::clone(&self.inner.validators)
     }
 
+    /// Clone this client with a different validator store while sharing the
+    /// transport, token provider, rate-limit tracker, clock, jitter and
+    /// shutdown token.
+    ///
+    /// Used by callers such as the #16 scheduler that need to stage or isolate
+    /// conditional-request validator writes without affecting the shared
+    /// client state until a cache transaction succeeds.
+    pub fn with_validator_store(&self, validators: Arc<dyn ValidatorStore>) -> Self {
+        Self {
+            inner: Arc::new(ClientInner {
+                config: self.inner.config.clone(),
+                transport: Arc::clone(&self.inner.transport),
+                tokens: Arc::clone(&self.inner.tokens),
+                validators,
+                rate_limiter: Arc::clone(&self.inner.rate_limiter),
+                time: Arc::clone(&self.inner.time),
+                jitter: Arc::clone(&self.inner.jitter),
+                shutdown: self.inner.shutdown.clone(),
+            }),
+        }
+    }
+
     /// Shutdown token; cancelling it aborts all future and in-flight requests.
     pub fn shutdown_token(&self) -> CancellationToken {
         self.inner.shutdown.clone()

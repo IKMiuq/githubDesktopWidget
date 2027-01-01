@@ -67,6 +67,15 @@ pub trait SyncExecutor: Send + Sync {
 
     /// Cancel all in-flight and future requests (application shutdown).
     fn cancel_all(&self) {}
+
+    /// Notify the executor that the scheduler's atomic cache commit for
+    /// `category` finished.
+    ///
+    /// Executors that defer metadata persistence (for example ETag validators)
+    /// must only publish it when `committed` is true and discard it otherwise,
+    /// so a 2xx payload can never be hidden by a later 304 after a failed
+    /// cache write.
+    fn on_cache_commit(&self, _category: SyncCategory, _committed: bool) {}
 }
 
 /// Typed data produced by a category sync, reusing #14 DTOs.

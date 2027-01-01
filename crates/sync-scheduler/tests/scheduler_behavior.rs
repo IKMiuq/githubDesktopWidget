@@ -841,6 +841,91 @@ async fn executor_rate_limit_blocks_skip_requests_without_fetching() {
 }
 
 #[tokio::test]
+async fn pre_fetch_rate_limit_pause_persists_accurate_error_over_none_or_stale() {
+    let start = epoch(1_700_000_000);
+    let time = FakeTime::new(start);
+    let executor = FakeExecutor::new();
+    let cache = RecordingCache::new();
+    let scheduler = SyncScheduler::new(
+        SyncSettings::new(42).with_interval(SyncInterval::Manual),
+        deps(
+            Arc::clone(&executor),
+            Arc::clone(&cache),
+            Arc::new(time.clone()),
+        ),
+    );
+
+    let until = start + Duration::from_secs(90);
+    executor.set_blocks(ExecutorRateLimitBlocks {
+        global_until: Some(until),
+        category_until: None,
+    });
+    let first = scheduler.request_manual(Some(&[SyncCategory::Tasks])).await;
+    assert_eq!(
+        first.outcomes[0].status,
+        sync_scheduler::RunStatus::RateLimited {
+            retry_at: Some(until)
+        }
+    );
+    let status = scheduler.status();
+    let error = status
+        .last_error
+        .as_ref()
+        .expect("rate-limit error present");
+    assert_eq!(error.kind, SyncErrorKind::RateLimited);
+    assert!(error.retryable);
+    assert_eq!(error.retry_at, Some(until));
+    assert_eq!(error.retry_after_ms, Some(90_000));
+    assert_eq!(error.occurred_at, start);
+    let tasks = category_status(&status, SyncCategory::Tasks);
+    assert_eq!(
+        tasks.last_error.as_ref().unwrap().kind,
+        SyncErrorKind::RateLimited
+    );
+    assert_eq!(tasks.next_attempt_at, Some(until));
+    assert_eq!(executor.call_count(), 0);
+
+    // Produce a stale non-rate-limit error, then pause before the next fetch:
+    // the status must report the fresh rate-limit error instead of the stale one.
+    time.advance(Duration::from_secs(90));
+    executor.set_blocks(ExecutorRateLimitBlocks::default());
+    executor.queue_error(SyncCategory::Tasks, server_error(503));
+    let failed = scheduler.request_manual(Some(&[SyncCategory::Tasks])).await;
+    assert_eq!(failed.outcomes[0].status, sync_scheduler::RunStatus::Failed);
+    assert_eq!(
+        scheduler.status().last_error.as_ref().unwrap().kind,
+        SyncErrorKind::Server
+    );
+
+    time.advance(Duration::from_secs(5));
+    let now = time.current();
+    let new_until = now + Duration::from_secs(45);
+    executor.set_blocks(ExecutorRateLimitBlocks {
+        global_until: Some(new_until),
+        category_until: None,
+    });
+    let paused = scheduler.request_manual(Some(&[SyncCategory::Tasks])).await;
+    assert_eq!(
+        paused.outcomes[0].status,
+        sync_scheduler::RunStatus::RateLimited {
+            retry_at: Some(new_until)
+        }
+    );
+    let status = scheduler.status();
+    let error = status.last_error.as_ref().expect("fresh rate-limit error");
+    assert_eq!(error.kind, SyncErrorKind::RateLimited);
+    assert_eq!(error.retry_at, Some(new_until));
+    assert_eq!(error.retry_after_ms, Some(45_000));
+    assert_eq!(error.occurred_at, now);
+    let tasks = category_status(&status, SyncCategory::Tasks);
+    let category_error = tasks.last_error.as_ref().unwrap();
+    assert_eq!(category_error.kind, SyncErrorKind::RateLimited);
+    assert_eq!(category_error.retry_at, Some(new_until));
+    assert_eq!(category_error.occurred_at, now);
+    assert_eq!(executor.call_count(), 1);
+}
+
+#[tokio::test]
 async fn shutdown_aborts_hanging_fetch_and_prevents_new_work() {
     let start = epoch(1_700_000_000);
     let time = FakeTime::new(start);
