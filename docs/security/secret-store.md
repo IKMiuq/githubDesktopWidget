@@ -169,5 +169,43 @@ GNOME — best-effort):
 4. Выполнить Disconnect и убедиться, что запись удалена из системного хранилища и
    `load(account_id)` возвращает `None`.
 
-Статус нативных live-проверок на ОС-матрице остаётся `PENDING-LIVE` до их фактического
-выполнения в рамках задач #25/#27/QA; unit-тесты подтверждают только логику и контракт.
+## 7. Live-проверка macOS Keychain (Vikunja #12)
+
+Дата и время: 2027-01-01 17:44 UTC (2027-01-01 20:44 MSK).
+Хост: macOS 26.3 (build 25D125), `rustc 1.100.1`, `cargo 1.100.1`.
+Проверенный коммит: `eb9425b42e70cce3d9ed1c51b31be0a26af14faa`.
+
+Проверка выполнялась временным Cargo-бинарем вне репозитория, который зависит от
+`crates/secure-credentials` и использует публичный API `KeyringSecretStore::native()`.
+Синтетические credentials (числовой user id `918273645` и плейсхолдеры токенов) не
+выводились в stdout и не сохранялись в файлы. Последовательность операций:
+
+| Шаг | Операция | Результат |
+|---|---|---|
+| 1 | `store` синтетической записи в Keychain (`io.github.ikmiuq.githubdesktopwidget` / `918273645`) | PASS |
+| 2 | `load` и сверка всех полей записи (account id, access/refresh token, `expires_at`, `refresh_expires_at`) | PASS |
+| 3 | `delete` | PASS |
+| 4 | повторный `delete` (идемпотентность Disconnect) | PASS |
+| 5 | `load` после удаления вернул `Ok(None)` (запись отсутствует) | PASS |
+
+Первая попытка в песочнице агента завершилась ошибкой записи в Keychain
+`UNIX[Operation not permitted]` (доступ к Keychain запрещён ограничениями окружения, не
+кодом крейта); после одного cause-based повтора с расширенными правами, одобренными
+пользователем, все пять шагов прошли успешно. Секреты и локальные пути в доказательства
+не включены.
+
+Проверки кода (из корня репозитория, exit 0):
+
+```sh
+cargo fmt --manifest-path crates/secure-credentials/Cargo.toml --all -- --check
+cargo clippy --manifest-path crates/secure-credentials/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --manifest-path crates/secure-credentials/Cargo.toml --all-targets
+```
+
+Результаты: форматирование — PASS; clippy со строгими предупреждениями — PASS; тесты —
+PASS (`24 passed; 0 failed; 0 ignored`).
+
+Windows 11 (Credential Manager) и Linux (Secret Service/D-Bus) на этом хосте недоступны
+(хост macOS), их live-проверка не выполнялась и остаётся обязательной отдельной задачей
+QA-матрицы (#25/#27); macOS-статус live-проверки закрыт. Unit-тесты по-прежнему
+покрывают общую логику и контракт.
