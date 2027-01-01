@@ -39,3 +39,5 @@ A cross-platform desktop widget for monitoring GitHub activity.
   данные не коммитятся и не попадают в PR/Issue.
 - Правила для ИИ-агентов обязательны для всех ролей: Backend, Frontend, Platform, DevOps, QA
   и Code Review. Роли и их границы описаны в [CONTRIBUTING.md](CONTRIBUTING.md#6-роли).
+
+## Правила работы
