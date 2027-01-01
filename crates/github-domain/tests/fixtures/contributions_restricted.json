@@ -1,0 +1,27 @@
+{
+  "viewer": {
+    "login": "octocat",
+    "contributionsCollection": {
+      "contributionCalendar": {
+        "totalContributions": 2,
+        "weeks": [
+          {
+            "contributionDays": [
+              {
+                "date": "2026-12-30",
+                "contributionCount": 2,
+                "contributionLevel": "FIRST_QUARTILE"
+              }
+            ]
+          }
+        ]
+      },
+      "contributionYears": [
+        2026
+      ],
+      "hasAnyRestrictedContributions": true,
+      "earliestRestrictedContributionDate": "2026-12-30",
+      "latestRestrictedContributionDate": "2026-12-30"
+    }
+  }
+}

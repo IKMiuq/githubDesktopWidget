@@ -1,0 +1,17 @@
+[package]
+name = "github-domain"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88.0"
+description = "Runtime-agnostic GitHub domain mapping for GitHub Desktop Widget (Vikunja #17)"
+publish = false
+
+[lib]
+name = "github_domain"
+path = "src/lib.rs"
+
+[dependencies]
+github-api-client = { path = "../github-api-client" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["std"] }

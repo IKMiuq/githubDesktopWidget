@@ -1,0 +1,61 @@
+[
+  {
+    "id": 1001,
+    "node_id": "R_1001",
+    "name": "hello",
+    "full_name": "octocat/hello",
+    "owner": {
+      "login": "octocat",
+      "id": 42,
+      "type": "User"
+    },
+    "private": false,
+    "visibility": "public",
+    "pushed_at": null,
+    "updated_at": "2027-01-03T10:00:00Z"
+  },
+  {
+    "id": 1002,
+    "node_id": "R_1002",
+    "name": "platform",
+    "full_name": "acme/platform",
+    "owner": {
+      "login": "acme",
+      "id": 7,
+      "type": "Organization"
+    },
+    "private": true,
+    "visibility": "private",
+    "pushed_at": "2027-01-02T10:00:00Z",
+    "updated_at": null
+  },
+  {
+    "id": 1003,
+    "node_id": "R_1003",
+    "name": "zeta",
+    "full_name": "octo/zeta",
+    "owner": {
+      "login": "octo",
+      "id": 9
+    },
+    "private": false,
+    "visibility": "future_visibility",
+    "pushed_at": null,
+    "updated_at": null
+  },
+  {
+    "id": 1004,
+    "node_id": "R_1004",
+    "name": "alpha",
+    "full_name": "octo/alpha",
+    "owner": {
+      "login": "octo",
+      "id": 9,
+      "type": "User"
+    },
+    "private": false,
+    "visibility": "public",
+    "pushed_at": "invalid-date",
+    "updated_at": null
+  }
+]

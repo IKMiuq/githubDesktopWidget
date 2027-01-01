@@ -1,0 +1,22 @@
+[
+  {
+    "id": 1,
+    "node_id": "R_1",
+    "user": {
+      "login": "alice",
+      "id": 8
+    },
+    "state": "COMMENTED",
+    "submitted_at": "2027-01-02T10:00:00Z"
+  },
+  {
+    "id": 2,
+    "node_id": "R_2",
+    "user": {
+      "login": "alice",
+      "id": 8
+    },
+    "state": "APPROVED",
+    "submitted_at": "2027-01-03T10:00:00Z"
+  }
+]

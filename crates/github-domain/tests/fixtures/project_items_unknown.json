@@ -1,0 +1,27 @@
+[
+  {
+    "id": 31,
+    "node_id": "PVTI_31",
+    "content_type": "Issue",
+    "content": {
+      "id": 31,
+      "node_id": "I_U1",
+      "number": 31,
+      "title": "Unknown state",
+      "state": "triaged"
+    },
+    "fields": []
+  },
+  {
+    "id": 32,
+    "node_id": "PVTI_32",
+    "content_type": "Issue",
+    "content": {
+      "id": 32,
+      "node_id": "I_U2",
+      "number": 32,
+      "title": "Missing state"
+    },
+    "fields": []
+  }
+]

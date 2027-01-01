@@ -1,0 +1,14 @@
+{
+  "login": "octocat",
+  "id": 42,
+  "node_id": "MDQ6VXNlcjQy",
+  "avatar_url": "https://avatars.example/octocat.png",
+  "html_url": "https://github.com/octocat",
+  "name": "The Octocat",
+  "bio": "Synthetic profile",
+  "public_repos": 3,
+  "total_private_repos": 2,
+  "followers": 5,
+  "following": 1,
+  "type": "User"
+}

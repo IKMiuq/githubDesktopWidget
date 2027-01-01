@@ -1,0 +1,25 @@
+{
+  "id": 8002,
+  "node_id": "PR_8002",
+  "number": 12,
+  "title": "Team review PR",
+  "state": "open",
+  "draft": false,
+  "merged": false,
+  "created_at": "2027-01-01T10:00:00Z",
+  "updated_at": "2027-01-03T10:00:00Z",
+  "user": {
+    "login": "octocat",
+    "id": 42
+  },
+  "requested_reviewers": [],
+  "requested_teams": [
+    {
+      "id": 5,
+      "node_id": "T_5",
+      "name": "Core",
+      "slug": "core"
+    }
+  ],
+  "html_url": "https://github.com/octo/hello/pull/12"
+}
