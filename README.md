@@ -167,3 +167,52 @@ scripts/smoke-launch.sh    Local/CI launch smoke check
   from tasks #10/#13/#21/#22.
 - The localization dictionary is ready for EN/RU, but the language switch is
   part of task #24.
+
+## Правила работы
+
+- [AGENTS.md](AGENTS.md) — обязательные правила для ИИ-агентов: границы задачи, архитектура,
+  стиль, тесты, запрет секретов и PR-workflow.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — соглашения по веткам, коммитам, именованию, ролям и
+  жизненному циклу задачи.
+- [Шаблон Pull Request](.github/PULL_REQUEST_TEMPLATE.md) — тестовые доказательства и описание
+  рисков обязательны.
+- [Шаблоны Issue](.github/ISSUE_TEMPLATE/) — задача/изменение и отчёт о дефекте.
+
+## Быстрый старт для новой задачи
+
+1. Прочитайте описание задачи, её объём и критерии приёмки в трекере задач (Vikunja) и
+   связанные документы в `docs/`. Не начинайте работу без понятных критериев приёмки.
+2. Создайте ветку от `origin/dev` по соглашению `<номер-задачи>-<краткий-слаг>`, например
+   `git fetch origin && git checkout -b 7-repo-rules origin/dev`.
+3. Внесите минимальные изменения в рамках задачи, не затрагивая чужие файлы и PRD.
+4. Выполните доступные проверки и соберите воспроизводимые доказательства (команды/результаты
+   или ручные сценарии, включая проверку на чистом клоне для документации).
+5. Сделайте коммит в формате Conventional Commits, отправьте ветку и откройте PR в `dev` по
+   шаблону. Укажите задачу, критерии приёмки, тестовые доказательства и риски.
+6. Обновите статус задачи в трекере и приложите ссылку на PR/коммит. Задача не считается
+   принятой до независимого Code Review, QA (если применимо) и решения координатора/владельца.
+
+## Local CI checks
+
+GitHub Actions runs the workflow in `.github/workflows/ci.yml` for pull requests and pushes to
+`dev` and `main`. The same checks can be reproduced locally from the repository root:
+
+```sh
+./scripts/ci/run-local.sh
+```
+
+The individual checks are:
+
+- `./scripts/ci/check-foundation.sh` — repository baseline: README presence, whitespace and
+  conflict markers in changes, tracked-file secret scan, workflow YAML syntax, and shell script
+  syntax.
+- `./scripts/ci/check-rust.sh` — runs `cargo fmt --check`, `cargo clippy ... -D warnings`, and
+  `cargo test` when a `Cargo.toml` is present.
+- `./scripts/ci/check-frontend.sh` — performs a frozen dependency install and runs available
+  `lint`, `typecheck` (or `check`), and `test` scripts when a `package.json` and lockfile are
+  present.
+
+Requirements: `bash`, `git`, and Ruby (for workflow YAML validation), plus Rust and/or Node.js only
+when the corresponding manifests exist. Stack-specific jobs and dependency audits activate
+automatically once their manifests or lockfiles are added. CI uses read-only permissions and no
+secrets are required or printed in logs.
