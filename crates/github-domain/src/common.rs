@@ -2,6 +2,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use time::format_description::well_known::Rfc3339;
 use time::{Date, Month, OffsetDateTime};
 
 /// Fixed MVP freshness threshold: strictly less than 24 elapsed hours.
@@ -111,6 +112,12 @@ pub fn max_timestamp(values: &[Option<&str>]) -> Option<String> {
     best.map(|(_, value)| value)
 }
 
+/// Accept a non-empty RFC 3339 timestamp; invalid values are rejected.
+pub(crate) fn valid_timestamp(value: Option<&str>) -> Option<String> {
+    let value = non_empty(value)?;
+    parse_timestamp(Some(&value)).map(|_| value)
+}
+
 /// Evaluate the 24 h/72 h thresholds using actually elapsed UTC time.
 ///
 /// Boundaries follow PRD AC-TASKUI-3:
@@ -139,7 +146,9 @@ fn elapsed_since(value: Option<&str>, now: SystemTime) -> Option<Duration> {
 
 /// Parse a `YYYY-MM-DD` calendar date (optionally followed by a time suffix).
 ///
-/// Used for reliable project Date fields and milestone due dates.
+/// Used for reliable project Date fields and milestone due dates. A suffix is
+/// accepted only when it forms a valid RFC 3339 time (for example
+/// `2027-01-10T00:00:00Z`); trailing garbage is rejected.
 pub fn parse_calendar_date(value: &str) -> Option<Date> {
     let value = value.trim();
     if value.len() < 10 {
@@ -155,7 +164,20 @@ pub fn parse_calendar_date(value: &str) -> Option<Date> {
     let day = parse_digits(value.get(8..10)?)?;
     let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
     let day = u8::try_from(day).ok()?;
-    Date::from_calendar_date(year, month, day).ok()
+    let date = Date::from_calendar_date(year, month, day).ok()?;
+    let suffix = value.get(10..)?;
+    if suffix.is_empty() {
+        return Some(date);
+    }
+    if !suffix.starts_with('T') && !suffix.starts_with('t') {
+        return None;
+    }
+    let parsed = OffsetDateTime::parse(value, &Rfc3339).ok()?;
+    if parsed.date() == date {
+        Some(date)
+    } else {
+        None
+    }
 }
 
 fn parse_digits(value: &str) -> Option<i32> {
@@ -347,9 +369,14 @@ mod tests {
     fn calendar_dates_are_strict() {
         assert!(parse_calendar_date("2027-01-10").is_some());
         assert!(parse_calendar_date("2027-01-10T12:00:00Z").is_some());
+        assert!(parse_calendar_date("2027-01-10T12:00:00+03:00").is_some());
         assert!(parse_calendar_date("2027-02-30").is_none());
         assert!(parse_calendar_date("2027-1-1").is_none());
         assert!(parse_calendar_date("").is_none());
+        assert!(parse_calendar_date("2027-01-10garbage").is_none());
+        assert!(parse_calendar_date("2027-01-10T12:00:00Zgarbage").is_none());
+        assert!(parse_calendar_date("2027-01-10T25:00:00Z").is_none());
+        assert!(parse_calendar_date("2027-01-10 12:00:00Z").is_none());
     }
 
     #[test]

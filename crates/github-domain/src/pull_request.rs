@@ -1,8 +1,9 @@
-use github_api_client::{Issue, PullRequest, PullRequestReview};
+use github_api_client::{Issue, PullRequest, PullRequestReview, Team};
 use serde::{Deserialize, Serialize};
 
 use crate::common::{
-    contains_login, evaluate_freshness, max_timestamp, non_empty, DataState, Freshness,
+    contains_login, evaluate_freshness, max_timestamp, non_empty, valid_timestamp, DataState,
+    Freshness,
 };
 use crate::priority::{priority_from_issue_fields, PriorityMapping};
 use crate::TaskSortKey;
@@ -28,27 +29,26 @@ pub enum PullRequestLifecycle {
 }
 
 impl PullRequestLifecycle {
-    fn from_parts(state: Option<&str>, draft: bool, merged: bool, merged_at: Option<&str>) -> Self {
-        if merged || non_empty(merged_at).is_some() {
+    fn from_parts(
+        state: Option<&str>,
+        draft: Option<bool>,
+        merged: bool,
+        merged_at: Option<&str>,
+    ) -> Self {
+        if merged || merged_at.is_some() {
             return Self::Merged;
         }
         match non_empty(state) {
             Some(value) if value.eq_ignore_ascii_case("closed") => Self::Closed,
-            Some(value) if value.eq_ignore_ascii_case("open") => {
-                if draft {
-                    Self::Draft
-                } else {
-                    Self::Open
-                }
-            }
+            Some(value) if value.eq_ignore_ascii_case("open") => match draft {
+                Some(true) => Self::Draft,
+                Some(false) => Self::Open,
+                // Draft flag is required to distinguish an open PR from a draft.
+                None => Self::Missing,
+            },
             Some(value) => Self::Unknown(value),
-            None => {
-                if draft {
-                    Self::Draft
-                } else {
-                    Self::Missing
-                }
-            }
+            None if draft == Some(true) => Self::Draft,
+            None => Self::Missing,
         }
     }
 
@@ -181,8 +181,8 @@ pub struct PullRequestView {
     pub assignees: Vec<String>,
     /// Lifecycle state.
     pub lifecycle: PullRequestLifecycle,
-    /// Draft flag from the API.
-    pub draft: bool,
+    /// Draft flag from the API; `None` when the source did not provide it.
+    pub draft: Option<bool>,
     /// Merged flag from the API.
     pub merged: bool,
     /// Merged timestamp (raw).
@@ -291,12 +291,30 @@ pub fn map_pull_request(
     reviews: Option<&[PullRequestReview]>,
     viewer_login: Option<&str>,
 ) -> PullRequestView {
+    map_pull_request_inner(pull_request, reviews, viewer_login, true)
+}
+
+/// Map a Pull Request embedded in a Project item, where requested-reviewer
+/// data is not present and is therefore represented as `NoData`.
+pub(crate) fn map_embedded_pull_request(
+    pull_request: &PullRequest,
+    viewer_login: Option<&str>,
+) -> PullRequestView {
+    map_pull_request_inner(pull_request, None, viewer_login, false)
+}
+
+fn map_pull_request_inner(
+    pull_request: &PullRequest,
+    reviews: Option<&[PullRequestReview]>,
+    viewer_login: Option<&str>,
+    reviewer_data_available: bool,
+) -> PullRequestView {
     let state_raw = non_empty(Some(pull_request.state.as_str()));
-    let merged_at = non_empty(pull_request.merged_at.as_deref());
+    let merged_at = valid_timestamp(pull_request.merged_at.as_deref());
     let closed_at = non_empty(pull_request.closed_at.as_deref());
     let lifecycle = PullRequestLifecycle::from_parts(
         state_raw.as_deref(),
-        pull_request.draft,
+        Some(pull_request.draft),
         pull_request.merged,
         merged_at.as_deref(),
     );
@@ -305,20 +323,37 @@ pub fn map_pull_request(
         .as_ref()
         .and_then(|user| non_empty(Some(user.login.as_str())));
     let assignees = login_list(&pull_request.assignees);
-    let requested_reviewers = login_list(&pull_request.requested_reviewers);
-    let requested_teams: Vec<String> = pull_request
-        .requested_teams
-        .iter()
-        .filter_map(|team| {
-            non_empty(team.slug.as_deref()).or_else(|| non_empty(team.name.as_deref()))
-        })
-        .collect();
-    let team_review_requested = !requested_teams.is_empty();
-    let viewer_review_requested = match contains_login(&requested_reviewers, viewer_login) {
-        Some(true) => Some(true),
-        Some(false) if team_review_requested => None,
-        Some(false) => Some(false),
-        None => None,
+    let (
+        requested_reviewers,
+        requested_teams,
+        team_review_requested,
+        requested_reviewers_state,
+        viewer_review_requested,
+    ) = if reviewer_data_available {
+        let requested_reviewers = login_list(&pull_request.requested_reviewers);
+        let requested_teams: Vec<String> = pull_request
+            .requested_teams
+            .iter()
+            .filter_map(team_identifier)
+            .collect();
+        // Any entry in `requested_teams` is an unresolved team review request,
+        // even when the payload omits slug/name.
+        let team_review_requested = !pull_request.requested_teams.is_empty();
+        let viewer_review_requested = match contains_login(&requested_reviewers, viewer_login) {
+            Some(true) => Some(true),
+            Some(false) if team_review_requested => None,
+            Some(false) => Some(false),
+            None => None,
+        };
+        (
+            requested_reviewers,
+            requested_teams,
+            team_review_requested,
+            DataState::Available,
+            viewer_review_requested,
+        )
+    } else {
+        (Vec::new(), Vec::new(), false, DataState::NoData, None)
     };
     let authored_by_viewer = login_equals(author_login.as_deref(), viewer_login);
     let assigned_to_viewer = contains_login(&assignees, viewer_login);
@@ -328,7 +363,7 @@ pub fn map_pull_request(
         viewer_login,
         authored_by_viewer,
         viewer_review_requested,
-        DataState::Available,
+        requested_reviewers_state,
         &review,
     );
 
@@ -349,7 +384,7 @@ pub fn map_pull_request(
         author_login,
         assignees,
         lifecycle,
-        draft: pull_request.draft,
+        draft: Some(pull_request.draft),
         merged: pull_request.merged,
         merged_at,
         closed_at,
@@ -371,7 +406,7 @@ pub fn map_pull_request(
         requested_reviewers,
         requested_teams,
         team_review_requested,
-        requested_reviewers_state: DataState::Available,
+        requested_reviewers_state,
         viewer_review_requested,
         authored_by_viewer,
         assigned_to_viewer,
@@ -393,9 +428,9 @@ pub fn map_pull_request_from_issue_item(
 ) -> Option<PullRequestView> {
     let marker = issue.pull_request.as_ref()?;
     let state_raw = non_empty(Some(issue.state.as_str()));
-    let merged_at = non_empty(marker.merged_at.as_deref());
+    let merged_at = valid_timestamp(marker.merged_at.as_deref());
     let merged = merged_at.is_some();
-    let draft = issue.draft.unwrap_or(false);
+    let draft = issue.draft;
     let lifecycle =
         PullRequestLifecycle::from_parts(state_raw.as_deref(), draft, merged, merged_at.as_deref());
     let author_login = issue
@@ -634,7 +669,18 @@ fn login_equals(login: Option<&str>, viewer_login: Option<&str>) -> Option<bool>
     if viewer.is_empty() {
         return None;
     }
-    Some(login.is_some_and(|login| login.eq_ignore_ascii_case(viewer)))
+    let login = login?.trim();
+    if login.is_empty() {
+        return None;
+    }
+    Some(login.eq_ignore_ascii_case(viewer))
+}
+
+fn team_identifier(team: &Team) -> Option<String> {
+    non_empty(team.slug.as_deref())
+        .or_else(|| non_empty(team.name.as_deref()))
+        .or_else(|| non_empty(team.node_id.as_deref()))
+        .or_else(|| team.id.map(|id| format!("id:{id}")))
 }
 
 #[cfg(test)]
@@ -750,6 +796,120 @@ mod tests {
     }
 
     #[test]
+    fn team_review_request_without_slug_or_name_stays_unresolved() {
+        let mut pr = base_pr();
+        pr.requested_teams = vec![Team {
+            id: None,
+            node_id: None,
+            name: None,
+            slug: None,
+            description: None,
+            privacy: None,
+            html_url: None,
+        }];
+        let mapped = map_pull_request(&pr, None, Some("reviewer"));
+        assert!(mapped.team_review_requested);
+        assert!(mapped.requested_teams.is_empty());
+        assert_eq!(mapped.viewer_review_requested, None);
+        assert_eq!(mapped.attention, AttentionState::NoData);
+        assert_eq!(mapped.involves_viewer(), None);
+
+        pr.requested_teams[0].id = Some(5);
+        pr.requested_teams[0].node_id = Some("T_5".to_string());
+        let mapped = map_pull_request(&pr, None, Some("reviewer"));
+        assert!(mapped.team_review_requested);
+        assert_eq!(mapped.requested_teams, vec!["T_5"]);
+        assert_eq!(mapped.attention, AttentionState::NoData);
+    }
+
+    #[test]
+    fn missing_author_keeps_viewer_authorship_and_attention_unknown() {
+        let mut pr = base_pr();
+        pr.user = None;
+        let mapped = map_pull_request(&pr, None, Some("octocat"));
+        assert_eq!(mapped.author_login, None);
+        assert_eq!(mapped.authored_by_viewer, None);
+        assert_eq!(mapped.attention, AttentionState::NoData);
+        assert_eq!(mapped.involves_viewer(), None);
+
+        let mut issue = Issue {
+            id: 1003,
+            node_id: Some("PR_MISSING_AUTHOR".to_string()),
+            number: 14,
+            title: "PR without author".to_string(),
+            state: "open".to_string(),
+            draft: Some(false),
+            pull_request: Some(github_api_client::IssuePullRequestLink::default()),
+            ..Issue::default()
+        };
+        let mapped = map_pull_request_from_issue_item(&issue, Some("octocat")).unwrap();
+        assert_eq!(mapped.author_login, None);
+        assert_eq!(mapped.authored_by_viewer, None);
+        assert_eq!(mapped.attention, AttentionState::NoData);
+        assert_eq!(mapped.involves_viewer(), None);
+
+        issue.user = Some(user("octocat"));
+        let mapped = map_pull_request_from_issue_item(&issue, Some("octocat")).unwrap();
+        assert_eq!(mapped.authored_by_viewer, Some(true));
+    }
+
+    #[test]
+    fn invalid_merged_at_does_not_imply_merged_and_confirmed_signals_win() {
+        let mut pr = base_pr();
+        pr.state = "closed".to_string();
+        pr.merged_at = Some("not-a-timestamp".to_string());
+        let mapped = map_pull_request(&pr, None, None);
+        assert_eq!(mapped.merged_at, None);
+        assert_eq!(mapped.lifecycle, PullRequestLifecycle::Closed);
+
+        pr.merged = true;
+        let mapped = map_pull_request(&pr, None, None);
+        assert_eq!(mapped.merged_at, None);
+        assert_eq!(mapped.lifecycle, PullRequestLifecycle::Merged);
+
+        pr.merged = false;
+        pr.merged_at = Some("2027-01-04T10:00:00Z".to_string());
+        let mapped = map_pull_request(&pr, None, None);
+        assert_eq!(mapped.merged_at.as_deref(), Some("2027-01-04T10:00:00Z"));
+        assert_eq!(mapped.lifecycle, PullRequestLifecycle::Merged);
+
+        let mut issue = Issue {
+            id: 1004,
+            node_id: Some("PR_INVALID_MERGED_AT".to_string()),
+            number: 15,
+            title: "PR with invalid merged_at".to_string(),
+            state: "closed".to_string(),
+            pull_request: Some(github_api_client::IssuePullRequestLink {
+                merged_at: Some("2027-01-04T10:00:00Zgarbage".to_string()),
+                ..github_api_client::IssuePullRequestLink::default()
+            }),
+            ..Issue::default()
+        };
+        let mapped = map_pull_request_from_issue_item(&issue, None).unwrap();
+        assert!(!mapped.merged);
+        assert_eq!(mapped.merged_at, None);
+        assert_eq!(mapped.lifecycle, PullRequestLifecycle::Closed);
+
+        issue.pull_request = Some(github_api_client::IssuePullRequestLink {
+            merged_at: Some("2027-01-04T10:00:00Z".to_string()),
+            ..github_api_client::IssuePullRequestLink::default()
+        });
+        let mapped = map_pull_request_from_issue_item(&issue, None).unwrap();
+        assert!(mapped.merged);
+        assert_eq!(mapped.lifecycle, PullRequestLifecycle::Merged);
+    }
+
+    #[test]
+    fn embedded_pr_without_reviewer_data_does_not_imply_available_attention() {
+        let mapped = map_embedded_pull_request(&base_pr(), Some("reviewer"));
+        assert_eq!(mapped.requested_reviewers_state, DataState::NoData);
+        assert_eq!(mapped.viewer_review_requested, None);
+        assert!(!mapped.team_review_requested);
+        assert_eq!(mapped.attention, AttentionState::NoData);
+        assert_eq!(mapped.involves_viewer(), None);
+    }
+
+    #[test]
     fn unknown_review_state_is_not_treated_as_approved() {
         let reviews = vec![PullRequestReview {
             id: 1,
@@ -793,12 +953,13 @@ mod tests {
 
     #[test]
     fn issue_list_pr_items_do_not_mix_with_issues() {
-        let issue = Issue {
+        let mut issue = Issue {
             id: 1002,
             node_id: Some("PR_AS_ISSUE".to_string()),
             number: 13,
             title: "PR from issues".to_string(),
             state: "open".to_string(),
+            draft: Some(false),
             pull_request: Some(github_api_client::IssuePullRequestLink {
                 url: Some("https://api.github.com/repos/octo/hello/pulls/13".to_string()),
                 html_url: Some("https://github.com/octo/hello/pull/13".to_string()),
@@ -808,7 +969,18 @@ mod tests {
         };
         let mapped = map_pull_request_from_issue_item(&issue, Some("octocat")).unwrap();
         assert_eq!(mapped.lifecycle, PullRequestLifecycle::Open);
+        assert_eq!(mapped.draft, Some(false));
         assert_eq!(mapped.requested_reviewers_state, DataState::NoData);
         assert_eq!(mapped.attention, AttentionState::NoData);
+
+        issue.draft = Some(true);
+        let mapped = map_pull_request_from_issue_item(&issue, Some("octocat")).unwrap();
+        assert_eq!(mapped.lifecycle, PullRequestLifecycle::Draft);
+        assert_eq!(mapped.draft, Some(true));
+
+        issue.draft = None;
+        let mapped = map_pull_request_from_issue_item(&issue, Some("octocat")).unwrap();
+        assert_eq!(mapped.lifecycle, PullRequestLifecycle::Missing);
+        assert_eq!(mapped.draft, None);
     }
 }

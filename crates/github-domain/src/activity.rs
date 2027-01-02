@@ -358,9 +358,11 @@ pub fn map_contributions(data: &ContributionsData, partial_response: bool) -> Co
         || latest_restricted_contribution_date.is_some();
     let restricted_unknown = collection.has_any_restricted_contributions.is_none();
 
-    let state = if total_contributions.is_none() {
+    let state = if partial_response || restricted_declared || restricted_unknown {
+        DataState::Partial
+    } else if total_contributions.is_none() {
         DataState::NoData
-    } else if partial_response || !weeks_have_days || restricted_declared || restricted_unknown {
+    } else if !weeks_have_days {
         DataState::Partial
     } else {
         DataState::Available
@@ -543,6 +545,26 @@ mod tests {
         let mapped = map_contributions(&empty, false);
         assert_eq!(mapped.state, DataState::NoData);
         assert_eq!(mapped.total_contributions, None);
+
+        let mut empty_restricted = empty.clone();
+        empty_restricted
+            .viewer
+            .contributions_collection
+            .has_any_restricted_contributions = Some(true);
+        let mapped = map_contributions(&empty_restricted, false);
+        assert_eq!(mapped.state, DataState::Partial);
+        assert_eq!(mapped.total_contributions, None);
+
+        let mut empty_restricted_unknown = empty.clone();
+        empty_restricted_unknown
+            .viewer
+            .contributions_collection
+            .has_any_restricted_contributions = None;
+        let mapped = map_contributions(&empty_restricted_unknown, false);
+        assert_eq!(mapped.state, DataState::Partial);
+
+        let mapped = map_contributions(&empty, true);
+        assert_eq!(mapped.state, DataState::Partial);
 
         let restricted = contributions_with(
             3,

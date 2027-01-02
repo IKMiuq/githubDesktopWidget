@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::common::{
-    canonical_date, non_empty, parse_calendar_date, value_text, AccountType, AccountTypeKind,
+    canonical_date, non_empty, parse_calendar_date, valid_timestamp, value_text, AccountType,
+    AccountTypeKind,
 };
 use crate::issue::{map_issue, IssueView};
 use crate::priority::{merge_priorities, priority_from_project_fields, PriorityMapping};
-use crate::pull_request::{map_pull_request, PullRequestView};
+use crate::pull_request::{map_embedded_pull_request, PullRequestView};
 
 /// Project state with unknown values preserved; never treated as completed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,7 +223,7 @@ pub struct ProjectItemView {
     pub embedded_pull_request: Option<Box<PullRequestView>>,
     /// Raw `archived_at` timestamp.
     pub archived_at: Option<String>,
-    /// True only when `archived_at` is present and non-empty.
+    /// True only when `archived_at` is a valid RFC 3339 timestamp.
     pub is_archived: bool,
     /// Creation timestamp (raw).
     pub created_at: Option<String>,
@@ -388,7 +389,7 @@ pub fn map_project_item(
     let embedded_pull_request = if content_type == ProjectItemKind::PullRequest {
         content
             .and_then(|value| serde_json::from_value::<PullRequest>(value.clone()).ok())
-            .map(|pull_request| Box::new(map_pull_request(&pull_request, None, viewer_login)))
+            .map(|pull_request| Box::new(map_embedded_pull_request(&pull_request, viewer_login)))
     } else {
         None
     };
@@ -424,7 +425,7 @@ pub fn map_project_item(
         Some(embedded) => merge_priorities(&[&project_priority, embedded]),
         None => project_priority,
     };
-    let archived_at = non_empty(item.archived_at.as_deref());
+    let archived_at = valid_timestamp(item.archived_at.as_deref());
     let id = non_empty(item.node_id.as_deref()).unwrap_or_else(|| {
         if item.id > 0 {
             item.id.to_string()
@@ -691,5 +692,79 @@ mod tests {
         let mapped = map_project_item(&missing, &catalog, None, None);
         assert_eq!(mapped.content_type, ProjectItemKind::Missing);
         assert!(!mapped.is_archived);
+    }
+
+    #[test]
+    fn invalid_archived_at_and_date_suffix_garbage_are_rejected() {
+        let catalog = ProjectFieldCatalog::default();
+        let item = ProjectV2Item {
+            id: 16,
+            node_id: Some("PVTI_16".to_string()),
+            content_type: Some(ProjectV2ContentType::Issue),
+            archived_at: Some("not-a-timestamp".to_string()),
+            content: Some(json!({"id": 1, "node_id": "I_1", "number": 1, "state": "open"})),
+            ..ProjectV2Item::default()
+        };
+        let mapped = map_project_item(&item, &catalog, None, None);
+        assert_eq!(mapped.archived_at, None);
+        assert!(!mapped.is_archived);
+
+        let valid = ProjectV2Item {
+            archived_at: Some("2026-12-01T00:00:00Z".to_string()),
+            ..item.clone()
+        };
+        let mapped = map_project_item(&valid, &catalog, None, None);
+        assert_eq!(mapped.archived_at.as_deref(), Some("2026-12-01T00:00:00Z"));
+        assert!(mapped.is_archived);
+
+        let fields = vec![ProjectV2Field {
+            id: 3,
+            name: "Date".to_string(),
+            data_type: "date".to_string(),
+            ..ProjectV2Field::default()
+        }];
+        let with_date = |value: &str| ProjectV2Item {
+            id: 17,
+            node_id: Some("PVTI_17".to_string()),
+            content_type: Some(ProjectV2ContentType::Issue),
+            content: Some(json!({"id": 1, "node_id": "I_1", "number": 1, "state": "open"})),
+            fields: vec![ProjectV2ItemFieldValue {
+                id: Some(3),
+                name: None,
+                data_type: None,
+                value: Some(json!(value)),
+            }],
+            ..ProjectV2Item::default()
+        };
+        let garbage = map_project_items(None, &[with_date("2027-01-10garbage")], &fields, None);
+        assert_eq!(garbage[0].due_date, None);
+        let valid_date = map_project_items(None, &[with_date("2027-01-10")], &fields, None);
+        assert_eq!(valid_date[0].due_date.as_deref(), Some("2027-01-10"));
+    }
+
+    #[test]
+    fn embedded_project_pr_without_reviewer_data_is_no_data() {
+        let catalog = ProjectFieldCatalog::default();
+        let item = ProjectV2Item {
+            id: 18,
+            node_id: Some("PVTI_18".to_string()),
+            content_type: Some(ProjectV2ContentType::PullRequest),
+            content: Some(json!({
+                "id": 7,
+                "node_id": "PR_7",
+                "number": 7,
+                "title": "Embedded PR",
+                "state": "open",
+                "draft": false,
+                "user": {"login": "octocat", "id": 1}
+            })),
+            ..ProjectV2Item::default()
+        };
+        let mapped = map_project_item(&item, &catalog, Some("PVT_1"), Some("reviewer"));
+        let pr = mapped.embedded_pull_request.as_ref().expect("embedded PR");
+        assert_eq!(pr.requested_reviewers_state, crate::DataState::NoData);
+        assert_eq!(pr.viewer_review_requested, None);
+        assert_eq!(pr.attention, crate::AttentionState::NoData);
+        assert_eq!(pr.involves_viewer(), None);
     }
 }

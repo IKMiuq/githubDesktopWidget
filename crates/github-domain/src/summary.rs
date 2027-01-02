@@ -217,6 +217,11 @@ pub fn summarize_project(
         }
         match item.content_type {
             ProjectItemKind::Issue => {
+                // Archived Issue items are reported separately and never enter
+                // active Issue metrics/progress.
+                if item.is_archived {
+                    continue;
+                }
                 let key = item.issue_key();
                 if let Some(key) = &key {
                     if !seen_issues.insert(key.clone()) {
@@ -323,7 +328,7 @@ pub fn group_issues_by_projects(
     let mut all_project_keys = HashSet::new();
 
     for item in items {
-        if item.content_type != ProjectItemKind::Issue {
+        if item.is_archived || item.content_type != ProjectItemKind::Issue {
             continue;
         }
         let Some(project_id) = item.project_id.as_deref() else {
@@ -703,5 +708,102 @@ mod tests {
         let summary = summarize_project(&mapped, &issues, instant("2027-01-15T12:00:00Z"));
         assert_eq!(summary.issues.progress.as_ref().map(|p| p.closed), Some(0));
         assert_eq!(summary.issues.overdue_issues, Some(1));
+    }
+
+    #[test]
+    fn mixed_known_and_unknown_issue_states_are_partial_without_progress() {
+        let issues = vec![
+            map_issue(&issue_dto(1, 1, "open"), Some("octocat")).unwrap(),
+            map_issue(&issue_dto(2, 2, "triaged"), Some("octocat")).unwrap(),
+        ];
+        let metrics = summarize_issue_set(&issues, instant("2027-01-15T12:00:00Z"));
+        assert_eq!(metrics.total_issues, 2);
+        assert_eq!(metrics.open_issues, None);
+        assert_eq!(metrics.closed_issues, None);
+        assert_eq!(metrics.progress, None);
+        assert_eq!(metrics.issue_data_state, DataState::Partial);
+
+        let items = [
+            item(
+                51,
+                "PVTI_51",
+                Some(ProjectV2ContentType::Issue),
+                Some(json!({"id": 1, "node_id": "I_1", "number": 1, "state": "open"})),
+                "PVT_1",
+            ),
+            item(
+                52,
+                "PVTI_52",
+                Some(ProjectV2ContentType::Issue),
+                Some(json!({"id": 2, "node_id": "I_2", "number": 2, "state": "triaged"})),
+                "PVT_1",
+            ),
+        ];
+        let mapped = map_project_items(Some("PVT_1"), &items, &[], Some("octocat"));
+        let summary = summarize_project(&mapped, &issues, instant("2027-01-15T12:00:00Z"));
+        assert_eq!(summary.issues.total_issues, 2);
+        assert_eq!(summary.issues.open_issues, None);
+        assert_eq!(summary.issues.closed_issues, None);
+        assert_eq!(summary.issues.progress, None);
+        assert_eq!(summary.issues.issue_data_state, DataState::Partial);
+    }
+
+    #[test]
+    fn archived_issue_items_are_excluded_from_active_metrics_and_grouping() {
+        let open = ProjectV2 {
+            id: 1,
+            node_id: Some("PVT_OPEN".to_string()),
+            number: 1,
+            title: "Open project".to_string(),
+            state: Some("open".to_string()),
+            owner: Some(SimpleUser {
+                login: "acme".to_string(),
+                id: 7,
+                node_id: None,
+                avatar_url: None,
+                html_url: None,
+                account_type: Some("Organization".to_string()),
+                site_admin: None,
+            }),
+            ..ProjectV2::default()
+        };
+        let projects = vec![map_project(&open)];
+        let issues = vec![
+            map_issue(&issue_dto(1, 1, "open"), None).unwrap(),
+            map_issue(&issue_dto(2, 2, "closed"), None).unwrap(),
+        ];
+        let catalog = crate::ProjectFieldCatalog::default();
+        let items = [
+            ProjectV2Item {
+                id: 61,
+                node_id: Some("PVTI_61".to_string()),
+                content_type: Some(ProjectV2ContentType::Issue),
+                content: Some(json!({"id": 1, "node_id": "I_1", "number": 1, "state": "open"})),
+                ..ProjectV2Item::default()
+            },
+            ProjectV2Item {
+                id: 62,
+                node_id: Some("PVTI_62".to_string()),
+                content_type: Some(ProjectV2ContentType::Issue),
+                archived_at: Some("2027-01-05T00:00:00Z".to_string()),
+                content: Some(json!({"id": 2, "node_id": "I_2", "number": 2, "state": "closed"})),
+                ..ProjectV2Item::default()
+            },
+        ];
+        let mapped: Vec<ProjectItemView> = items
+            .iter()
+            .map(|item| crate::map_project_item(item, &catalog, Some("PVT_OPEN"), None))
+            .collect();
+        let summary = summarize_project(&mapped, &issues, instant("2027-01-15T12:00:00Z"));
+        assert_eq!(summary.issues.total_issues, 1);
+        assert_eq!(summary.issues.open_issues, Some(1));
+        assert_eq!(summary.issues.closed_issues, Some(0));
+        assert_eq!(summary.issues.progress.as_ref().map(|p| p.total), Some(1));
+        assert_eq!(summary.archived_items, 1);
+
+        let grouping = group_issues_by_projects(&projects, &mapped, &issues);
+        assert_eq!(grouping.projects[0].issue_keys, vec!["I_1"]);
+        assert_eq!(grouping.projects[0].issue_count, 1);
+        assert_eq!(grouping.without_project, vec!["I_2"]);
     }
 }
