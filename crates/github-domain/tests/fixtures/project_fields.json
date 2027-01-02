@@ -1,0 +1,46 @@
+[
+  {
+    "id": 12345,
+    "node_id": "PVTF_PRIORITY",
+    "name": "Priority",
+    "data_type": "single_select",
+    "options": [
+      {
+        "id": "option_high",
+        "name": {
+          "raw": "High",
+          "html": "High"
+        },
+        "color": "RED"
+      },
+      {
+        "id": "option_low",
+        "name": "Low",
+        "color": "GREEN"
+      }
+    ]
+  },
+  {
+    "id": 222,
+    "node_id": "PVTF_STATUS",
+    "name": "Status",
+    "data_type": "single_select",
+    "options": [
+      {
+        "id": "option_todo",
+        "name": "Todo"
+      },
+      {
+        "id": "option_done",
+        "name": "Done"
+      }
+    ]
+  },
+  {
+    "id": 333,
+    "node_id": "PVTF_DATE",
+    "name": "Date",
+    "data_type": "date",
+    "options": []
+  }
+]

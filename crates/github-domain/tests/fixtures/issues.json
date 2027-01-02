@@ -1,0 +1,92 @@
+[
+  {
+    "id": 1,
+    "node_id": "I_1",
+    "number": 1,
+    "title": "Open issue",
+    "state": "open",
+    "user": {
+      "login": "alice",
+      "id": 8
+    },
+    "assignees": [
+      {
+        "login": "octocat",
+        "id": 42
+      }
+    ],
+    "labels": [
+      {
+        "name": "backend"
+      }
+    ],
+    "milestone": {
+      "title": "M1",
+      "due_on": "2027-01-10T00:00:00Z"
+    },
+    "comments": 2,
+    "created_at": "2027-01-01T10:00:00Z",
+    "updated_at": "2027-01-03T10:00:00Z",
+    "html_url": "https://github.com/octo/hello/issues/1",
+    "repository_url": "https://api.github.com/repos/octo/hello",
+    "issue_field_values": [
+      {
+        "issue_field_id": 9,
+        "issue_field_name": "Priority",
+        "data_type": "single_select",
+        "value": "High",
+        "single_select_option": {
+          "id": 2,
+          "name": "High"
+        }
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "node_id": "I_1",
+    "number": 1,
+    "title": "Duplicate open issue",
+    "state": "open"
+  },
+  {
+    "id": 2,
+    "node_id": "I_2",
+    "number": 2,
+    "title": "Closed issue",
+    "state": "closed",
+    "state_reason": "completed",
+    "created_at": "2027-01-01T10:00:00Z",
+    "updated_at": "2027-01-04T10:00:00Z",
+    "closed_at": "2027-01-04T10:00:00Z",
+    "html_url": "https://github.com/octo/hello/issues/2",
+    "repository_url": "https://api.github.com/repos/octo/hello"
+  },
+  {
+    "id": 3,
+    "node_id": "I_3",
+    "number": 3,
+    "title": "Unknown state",
+    "state": "triaged",
+    "created_at": "2027-01-01T10:00:00Z",
+    "updated_at": "2027-01-02T10:00:00Z",
+    "html_url": "https://github.com/octo/hello/issues/3",
+    "repository_url": "https://api.github.com/repos/octo/hello"
+  },
+  {
+    "id": 4,
+    "node_id": "PR_AS_ISSUE",
+    "number": 4,
+    "title": "PR item",
+    "state": "closed",
+    "created_at": "2027-01-01T10:00:00Z",
+    "updated_at": "2027-01-04T10:00:00Z",
+    "closed_at": "2027-01-04T10:00:00Z",
+    "html_url": "https://github.com/octo/hello/pull/4",
+    "pull_request": {
+      "url": "https://api.github.com/repos/octo/hello/pulls/4",
+      "html_url": "https://github.com/octo/hello/pull/4",
+      "merged_at": "2027-01-04T10:00:00Z"
+    }
+  }
+]

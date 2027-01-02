@@ -1,0 +1,37 @@
+{
+  "viewer": {
+    "login": "octocat",
+    "contributionsCollection": {
+      "contributionCalendar": {
+        "totalContributions": 2,
+        "weeks": [
+          {
+            "contributionDays": [
+              {
+                "date": "2026-12-30",
+                "contributionCount": 2,
+                "contributionLevel": "FIRST_QUARTILE"
+              },
+              {
+                "date": "2026-12-31",
+                "contributionCount": 0,
+                "contributionLevel": "FUTURE_LEVEL"
+              }
+            ]
+          }
+        ]
+      },
+      "contributionYears": [
+        2026
+      ],
+      "hasAnyRestrictedContributions": false
+    }
+  },
+  "rateLimit": {
+    "limit": 5000,
+    "remaining": 4990,
+    "used": 10,
+    "resetAt": "2027-01-03T11:00:00Z",
+    "cost": 1
+  }
+}

@@ -1,0 +1,44 @@
+[
+  {
+    "id": 300,
+    "node_id": "PVT_OPEN",
+    "title": "Open roadmap",
+    "number": 2,
+    "state": "open",
+    "public": false,
+    "owner": {
+      "login": "acme",
+      "id": 7,
+      "type": "Organization"
+    }
+  },
+  {
+    "id": 301,
+    "node_id": "PVT_CLOSED",
+    "title": "Closed roadmap",
+    "number": 3,
+    "state": "closed",
+    "owner": {
+      "login": "acme",
+      "id": 7,
+      "type": "Organization"
+    }
+  },
+  {
+    "id": 302,
+    "node_id": "PVT_UNKNOWN",
+    "title": "Future roadmap",
+    "number": 4,
+    "state": "future_state",
+    "owner": {
+      "login": "acme",
+      "id": 7
+    }
+  },
+  {
+    "id": 303,
+    "node_id": "PVT_MISSING",
+    "title": "Missing state",
+    "number": 5
+  }
+]

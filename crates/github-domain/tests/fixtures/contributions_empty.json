@@ -1,0 +1,13 @@
+{
+  "viewer": {
+    "login": "octocat",
+    "contributionsCollection": {
+      "contributionCalendar": {
+        "totalContributions": 0,
+        "weeks": []
+      },
+      "contributionYears": [],
+      "hasAnyRestrictedContributions": false
+    }
+  }
+}

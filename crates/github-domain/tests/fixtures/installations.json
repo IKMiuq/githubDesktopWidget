@@ -1,0 +1,16 @@
+[
+  {
+    "id": 501,
+    "account": {
+      "login": "acme",
+      "id": 7,
+      "type": "Organization"
+    },
+    "repository_selection": "selected",
+    "permissions": {
+      "metadata": "read",
+      "issues": "read"
+    },
+    "suspended_at": null
+  }
+]

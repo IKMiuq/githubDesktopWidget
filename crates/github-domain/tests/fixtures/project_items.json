@@ -1,0 +1,122 @@
+[
+  {
+    "id": 13,
+    "node_id": "PVTI_1",
+    "content_type": "Issue",
+    "archived_at": null,
+    "content": {
+      "id": 1,
+      "node_id": "I_1",
+      "number": 1,
+      "title": "Open issue",
+      "state": "open",
+      "html_url": "https://github.com/octo/hello/issues/1"
+    },
+    "fields": [
+      {
+        "id": 12345,
+        "value": {
+          "id": "option_high"
+        }
+      },
+      {
+        "id": 222,
+        "value": {
+          "id": "option_done"
+        }
+      },
+      {
+        "id": 333,
+        "value": "2027-01-10"
+      }
+    ]
+  },
+  {
+    "id": 14,
+    "node_id": "PVTI_2",
+    "content_type": "Issue",
+    "archived_at": null,
+    "content": {
+      "id": 2,
+      "node_id": "I_2",
+      "number": 2,
+      "title": "Closed issue",
+      "state": "closed",
+      "html_url": "https://github.com/octo/hello/issues/2"
+    },
+    "fields": []
+  },
+  {
+    "id": 15,
+    "node_id": "PVTI_DUP",
+    "content_type": "Issue",
+    "archived_at": null,
+    "content": {
+      "id": 1,
+      "node_id": "I_1",
+      "number": 1,
+      "title": "Duplicate open issue",
+      "state": "open",
+      "html_url": "https://github.com/octo/hello/issues/1"
+    },
+    "fields": []
+  },
+  {
+    "id": 16,
+    "node_id": "PVTI_PR",
+    "content_type": "PullRequest",
+    "archived_at": null,
+    "content": {
+      "id": 7,
+      "node_id": "PR_1",
+      "number": 4,
+      "title": "Pull request",
+      "state": "open",
+      "html_url": "https://github.com/octo/hello/pull/4",
+      "user": {
+        "login": "octocat",
+        "id": 42
+      }
+    },
+    "fields": [
+      {
+        "id": 12345,
+        "value": {
+          "id": "option_low"
+        }
+      }
+    ]
+  },
+  {
+    "id": 17,
+    "node_id": "PVTI_DRAFT",
+    "content_type": "DraftIssue",
+    "archived_at": "2027-01-05T00:00:00Z",
+    "content": {
+      "title": "Draft issue"
+    },
+    "fields": []
+  },
+  {
+    "id": 18,
+    "node_id": "PVTI_UNKNOWN",
+    "content_type": "FutureThing",
+    "archived_at": null,
+    "content": {
+      "node_id": "FUTURE_1",
+      "__typename": "FutureThing"
+    },
+    "fields": []
+  },
+  {
+    "id": 19,
+    "node_id": "PVTI_UNKNOWN_DUP",
+    "content_type": "FutureThing",
+    "archived_at": null,
+    "content": {
+      "node_id": "FUTURE_1",
+      "__typename": "FutureThing"
+    },
+    "fields": []
+  }
+]
